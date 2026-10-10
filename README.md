@@ -42,6 +42,9 @@ The patches are ordered:
 12. Implement `WinUsb_WritePipe` for bulk and interrupt OUT endpoints with the
     same synchronous and overlapped transfer handling. Zero-length writes are
     submitted to the device. Writes do not detach host drivers.
+13. Implement `WinUsb_GetOverlappedResult` using the interface's device handle
+    so callers can wait for an overlapped transfer or retrieve its completed
+    byte count and status.
 
 The existing `SETUPAPX.dll` shim and patched `connectivity.dll` are not in this
 repository. Rig Manager currently needs those preexisting local changes.
@@ -110,5 +113,8 @@ endpoint `0x82` on control interface 0. Rig Manager immediately calls
 `WinUsb_AbortPipe`. Patch 11 submits ten overlapped 512-byte reads from
 endpoint `0x82`. They remain pending while Rig Manager resets endpoint `0x02`
 and calls `WinUsb_WritePipe`, which was still a stub and caused an unhandled
-exception. Patch 12 implements writes and needs a run with the Kemper attached
-to verify the first write and read completions.
+exception. Patch 12 successfully sends four synchronous writes of 54, 42, 53,
+and 8 bytes. One pending read then completes with 230 bytes, after which Rig
+Manager calls `WinUsb_GetOverlappedResult`. Patch 13 implements that call and
+needs a run with the Kemper attached to verify the result and identify the
+next call.

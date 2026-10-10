@@ -1,0 +1,97 @@
+From d4298e81d2d985bc8beeb5acb2ac3feffabbe3bf Mon Sep 17 00:00:00 2001
+From: annitya <annitya@users.noreply.github.com>
+Date: Sat, 10 Oct 2026 19:37:00 +0000
+Subject: [PATCH] winusb: implement overlapped result retrieval
+
+---
+ dlls/winusb/main.c      | 47 +++++++++++++++++++++++++++++++++++++++++
+ dlls/winusb/winusb.spec |  2 +-
+ include/winusb.h        |  1 +
+ 3 files changed, 49 insertions(+), 1 deletion(-)
+
+diff --git a/dlls/winusb/main.c b/dlls/winusb/main.c
+index 773dface127..a1ad35bb3ae 100644
+--- a/dlls/winusb/main.c
++++ b/dlls/winusb/main.c
+@@ -529,6 +529,53 @@ BOOL WINAPI WinUsb_WritePipe(WINUSB_INTERFACE_HANDLE handle, UCHAR pipe_id, PUCH
+     return transfer_pipe(handle, pipe_id, buffer, buffer_length, length_transferred, overlapped, TRUE);
+ }
+ 
++/***********************************************************************
++ *           WinUsb_GetOverlappedResult (winusb.@)
++ */
++BOOL WINAPI WinUsb_GetOverlappedResult(WINUSB_INTERFACE_HANDLE handle, LPOVERLAPPED overlapped,
++        LPDWORD length_transferred, BOOL wait)
++{
++    struct winusb_interface *interface;
++    HANDLE device = NULL;
++    DWORD error = ERROR_INVALID_HANDLE;
++    BOOL ret;
++
++    TRACE("handle %p, overlapped %p, length_transferred %p, wait %d.\n",
++            handle, overlapped, length_transferred, wait);
++
++    AcquireSRWLockExclusive(&interface_lock);
++    LIST_FOR_EACH_ENTRY(interface, &interface_list, struct winusb_interface, entry)
++    {
++        if (interface == handle)
++        {
++            if (!DuplicateHandle(GetCurrentProcess(), interface->device, GetCurrentProcess(),
++                    &device, 0, FALSE, DUPLICATE_SAME_ACCESS))
++                error = GetLastError();
++            break;
++        }
++    }
++    ReleaseSRWLockExclusive(&interface_lock);
++
++    if (!device)
++    {
++        SetLastError(error);
++        return FALSE;
++    }
++    if (!overlapped || !length_transferred)
++    {
++        CloseHandle(device);
++        SetLastError(ERROR_INVALID_PARAMETER);
++        return FALSE;
++    }
++
++    ret = GetOverlappedResult(device, overlapped, length_transferred, wait);
++    error = ret ? ERROR_SUCCESS : GetLastError();
++    CloseHandle(device);
++    if (!ret) SetLastError(error);
++    else TRACE("transferred %lu bytes.\n", *length_transferred);
++    return ret;
++}
++
+ /***********************************************************************
+  *           WinUsb_GetCurrentAlternateSetting (winusb.@)
+  */
+diff --git a/dlls/winusb/winusb.spec b/dlls/winusb/winusb.spec
+index 15c9cf2d0b5..056b925e9fb 100644
+--- a/dlls/winusb/winusb.spec
++++ b/dlls/winusb/winusb.spec
+@@ -5,7 +5,7 @@
+ @ stdcall WinUsb_GetAssociatedInterface(ptr long ptr)
+ @ stdcall WinUsb_GetCurrentAlternateSetting(ptr ptr)
+ @ stub WinUsb_GetDescriptor
+-@ stub WinUsb_GetOverlappedResult
++@ stdcall WinUsb_GetOverlappedResult(ptr ptr ptr long)
+ @ stub WinUsb_GetPipePolicy
+ @ stub WinUsb_GetPowerPolicy
+ @ stdcall WinUsb_Initialize(ptr ptr)
+diff --git a/include/winusb.h b/include/winusb.h
+index a90e3fe301d..d6470f6b707 100644
+--- a/include/winusb.h
++++ b/include/winusb.h
+@@ -42,6 +42,7 @@ BOOL WINAPI WinUsb_Free(WINUSB_INTERFACE_HANDLE);
+ BOOL WINAPI WinUsb_ControlTransfer(WINUSB_INTERFACE_HANDLE, WINUSB_SETUP_PACKET, PUCHAR, ULONG, PULONG, LPOVERLAPPED);
+ BOOL WINAPI WinUsb_GetAssociatedInterface(WINUSB_INTERFACE_HANDLE, UCHAR, PWINUSB_INTERFACE_HANDLE);
+ BOOL WINAPI WinUsb_GetCurrentAlternateSetting(WINUSB_INTERFACE_HANDLE, PUCHAR);
++BOOL WINAPI WinUsb_GetOverlappedResult(WINUSB_INTERFACE_HANDLE, LPOVERLAPPED, LPDWORD, BOOL);
+ BOOL WINAPI WinUsb_Initialize(HANDLE, PWINUSB_INTERFACE_HANDLE);
+ BOOL WINAPI WinUsb_QueryDeviceInformation(WINUSB_INTERFACE_HANDLE, ULONG, PULONG, PVOID);
+ BOOL WINAPI WinUsb_QueryInterfaceSettings(WINUSB_INTERFACE_HANDLE, UCHAR, PUSB_INTERFACE_DESCRIPTOR);
+-- 
+2.55.0
+
