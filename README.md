@@ -24,6 +24,9 @@ The patches are ordered:
 7. Implement `WinUsb_GetAssociatedInterface` by resolving associated interface
    indexes from the active USB configuration. Associated handles can query
    their own interface descriptors.
+8. Read the current alternate setting from Linux sysfs when available. For an
+   interface with just one alternate setting, use its descriptor if sysfs is
+   unavailable. The USB `GET_INTERFACE` request remains a fallback.
 
 The existing `SETUPAPX.dll` shim and patched `connectivity.dll` are not in this
 repository. Rig Manager currently needs those preexisting local changes.
@@ -78,6 +81,8 @@ the 18-byte device descriptor plus 9-byte and 365-byte configuration
 descriptors. `WinUsb_QueryInterfaceSettings` also succeeds for alternate
 setting 0, returning interface 0 with four endpoints.
 `WinUsb_GetCurrentAlternateSetting` then sends `GET_INTERFACE` and returns
-alternate setting 0. The next call was `WinUsb_GetAssociatedInterface`, which
-aborted as a stub. Patch 7 builds, but needs a new run with the Kemper attached
-to verify associated interface enumeration and identify the next call.
+alternate setting 0. `WinUsb_GetAssociatedInterface(0)` resolves interface 1,
+and `WinUsb_QueryInterfaceSettings` returns its descriptor. A `GET_INTERFACE`
+request for interface 1 fails during libusb submission with an I/O error.
+Patch 8 can read its current setting without submitting a request to the
+device; it needs a new run with the Kemper attached to verify this path.
