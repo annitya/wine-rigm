@@ -54,10 +54,12 @@ Manager's existing Proton compatdata directory:
 STEAM_COMPAT_DATA_PATH=/path/to/compatdata ./run-rig-manager.sh
 ```
 
-It backs up original modules once as `*.rigm-original`, replaces the Proton
-modules and prefix copies, restarts Wine for that prefix, and captures relay,
-WinUSB, wineusb, and exception traces in `~/rigmanager-winusb-real.log`. Pass
-`--help` for path overrides.
+It stops Wine for that prefix, backs up original modules once as
+`*.rigm-original`, replaces the Proton modules and prefix copies, then runs
+Rig Manager. In the directory from which you start the script, it writes
+`rigmanager-winusb-real.log` for launcher output and
+`steam-<SteamGameId>.log` for Proton's Wine trace. DXVK logs also use that
+directory. Pass `--help` for path overrides.
 
 The first two API implementations compile and the patch series applies
 cleanly. A physical Rig Manager run is still needed to confirm that

@@ -14,8 +14,10 @@ EXE_PATH       Optional Linux path; defaults to the Kemper Amps installation.
 
 Restarts Wine in this prefix, updates all three USB patches, and starts Rig Manager.
 Original files are backed up once as *.rigm-original.
+Logs are written to the directory from which this script is started:
+  rigmanager-winusb-real.log  Script output and Proton launcher output
+  steam-<SteamGameId>.log    Wine trace from Proton
 Logging includes relay, winusb, wineusb, and exceptions; Xalia is disabled.
-The log defaults to ~/rigmanager-winusb-real.log (override with RIGM_LOG_FILE).
 The existing SETUPAPX shim and patched connectivity.dll must already be installed.
 EOF
 }
@@ -26,6 +28,12 @@ if [[ ${1:-} == --help || ${1:-} == -h ]]; then
     usage
     exit 0
 fi
+
+start_dir=$(pwd -P)
+log_file="$start_dir/rigmanager-winusb-real.log"
+proton_log="$start_dir/steam-${SteamGameId:-0}.log"
+
+main() {
 if (( $# > 3 )); then
     usage >&2
     exit 1
@@ -84,8 +92,8 @@ done
 
 # Stop the server for this prefix before replacing its driver and backend.
 printf 'Restarting Wine for %s\n' "$prefix"
-WINEPREFIX="$prefix" "$proton_dir/files/bin/wineserver" -k
-WINEPREFIX="$prefix" "$proton_dir/files/bin/wineserver" -w
+WINEPREFIX="$prefix" "$proton_dir/files/bin/wineserver" -k || true
+WINEPREFIX="$prefix" "$proton_dir/files/bin/wineserver" -w || true
 
 update_file() {
     local source=$1 destination=$2 temporary
@@ -109,26 +117,31 @@ update_file "$script_dir/wineusb-kemper.so" "$wine_dir/x86_64-unix/wineusb.so"
 update_file "$script_dir/winusb-kemper.dll" "$prefix/drive_c/windows/system32/winusb.dll"
 update_file "$script_dir/wineusb-kemper.sys" "$prefix/drive_c/windows/system32/drivers/wineusb.sys"
 
-log_file=${RIGM_LOG_FILE:-"$HOME/rigmanager-winusb-real.log"}
-mkdir -p -- "$(dirname -- "$log_file")"
-log_file=$(realpath -m -- "$log_file")
 export STEAM_COMPAT_DATA_PATH="$compatdata_dir"
 export STEAM_COMPAT_CLIENT_INSTALL_PATH="$steam_dir"
 export SteamGameId=${SteamGameId:-0}
 export SteamAppId=${SteamAppId:-0}
-# Keep Wine output on stderr so tee captures the trace in the requested log.
-export PROTON_LOG=0
+export PROTON_LOG=1
+export PROTON_LOG_DIR="$start_dir"
+export DXVK_LOG_PATH="$start_dir"
 export PROTON_USE_XALIA=0
 export WINEDEBUG=${RIGM_WINEDEBUG:--all,+timestamp,+pid,+tid,+seh,+relay,+winusb,+wineusb}
 export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:+$WINEDLLOVERRIDES;}winusb=b"
 
-printf 'Starting %s\nWine trace: %s\n' "$launch_exe" "$log_file"
+printf 'Starting %s\nLauncher log: %s\nWine trace: %s\n' "$launch_exe" "$log_file" "$proton_log"
 cd -- "$(dirname -- "$exe")"
-if "$proton_dir/proton" run "$launch_exe" 2>&1 | tee "$log_file"; then
+"$proton_dir/proton" run "$launch_exe"
+}
+
+if main "$@" 2>&1 | tee "$log_file"; then
     launch_status=0
 else
     launch_status=$?
 fi
 printf '\nRelevant USB trace lines:\n'
-grep -iE 'GET_DEVICE_INFO|WinUsb_|DEVICE_SPEED|device speed|interface index|unimplemented' "$log_file" || true
+for trace in "$log_file" "$proton_log"; do
+    if [[ -f "$trace" ]]; then
+        grep -iE 'GET_DEVICE_INFO|WinUsb_|DEVICE_SPEED|device speed|interface index|unimplemented' "$trace" || true
+    fi
+done
 exit "$launch_status"
