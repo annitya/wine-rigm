@@ -17,6 +17,8 @@ The patches are ordered:
 4. Implement `WinUsb_ControlTransfer` through the opened `wineusb.sys` device.
    It forwards raw setup packets and data through an asynchronous private IOCTL
    to libusb, supporting both synchronous and overlapped callers.
+5. Implement `WinUsb_QueryInterfaceSettings` using the active libusb
+   configuration for the opened interface, including alternate settings.
 
 The existing `SETUPAPX.dll` shim and patched `connectivity.dll` are not in this
 repository. Rig Manager currently needs those preexisting local changes.
@@ -42,9 +44,9 @@ cp /tmp/wine64/dlls/wineusb.sys/wineusb.so wineusb-kemper.so
 cp /tmp/wine64/dlls/winusb/x86_64-windows/winusb.dll winusb-kemper.dll
 ```
 
-All three binaries must be installed together because the USB speed field
-crosses the Wine Unix library boundary. Build artifacts are intentionally not
-tracked by Git.
+All three binaries must be installed together because the private IOCTLs and
+Unix calls span these modules. Build artifacts are intentionally not tracked
+by Git.
 
 ## Run on the host
 
@@ -64,7 +66,9 @@ Rig Manager. In the directory from which you start the script, it writes
 `steam-<SteamGameId>.log` for Proton's Wine trace. DXVK logs also use that
 directory. Pass `--help` for path overrides.
 
-The first physical Rig Manager run confirmed that `WinUsb_Initialize` succeeds
-and `DEVICE_SPEED` reports `0x03`. The next call was `WinUsb_ControlTransfer`,
-which previously aborted as a stub. Patch 4 compiles, but needs a new run with
-the Kemper attached to verify the actual control requests and responses.
+Physical Rig Manager runs confirmed that `WinUsb_Initialize` succeeds,
+`DEVICE_SPEED` reports `0x03`, and three synchronous control transfers return
+the 18-byte device descriptor plus 9-byte and 365-byte configuration
+descriptors. The next call was `WinUsb_QueryInterfaceSettings`, which aborted
+as a stub. Patch 5 compiles, but needs a new run with the Kemper attached to
+verify the returned interface descriptor and identify the next call.

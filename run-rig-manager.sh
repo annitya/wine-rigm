@@ -141,7 +141,7 @@ fi
 printf '\nRelevant USB trace lines:\n'
 for trace in "$log_file" "$proton_log"; do
     if [[ -f "$trace" ]]; then
-        grep -iE 'GET_DEVICE_INFO|WinUsb_|DEVICE_SPEED|device speed|interface index|control transfer|unimplemented' "$trace" || true
+        grep -iE 'GET_DEVICE_INFO|WinUsb_|DEVICE_SPEED|device speed|interface index|control transfer|alternate setting|alternate [0-9]+.*endpoints|unimplemented' "$trace" || true
     fi
 done
 exit "$launch_status"
