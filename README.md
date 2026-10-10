@@ -45,6 +45,9 @@ The patches are ordered:
 13. Implement `WinUsb_GetOverlappedResult` using the interface's device handle
     so callers can wait for an overlapped transfer or retrieve its completed
     byte count and status.
+14. Implement `WinUsb_AbortPipe` by canceling pending transfers for the target
+    interface and endpoint. The existing libusb completion path reports canceled
+    transfers to callers.
 
 The existing `SETUPAPX.dll` shim and patched `connectivity.dll` are not in this
 repository. Rig Manager currently needs those preexisting local changes.
@@ -116,5 +119,7 @@ and calls `WinUsb_WritePipe`, which was still a stub and caused an unhandled
 exception. Patch 12 successfully sends four synchronous writes of 54, 42, 53,
 and 8 bytes. One pending read then completes with 230 bytes, after which Rig
 Manager calls `WinUsb_GetOverlappedResult`. Patch 13 implements that call and
-needs a run with the Kemper attached to verify the result and identify the
-next call.
+was verified in a Kemper run: 4,639 reads returned results and 790 writes
+completed. Rig Manager then called the unimplemented `WinUsb_AbortPipe` during
+shutdown. Patch 14 implements that call and needs another run with the Kemper
+attached.

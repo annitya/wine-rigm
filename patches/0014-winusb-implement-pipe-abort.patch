@@ -1,0 +1,300 @@
+From a094aa0f210d2bfbe1f37c2740fe7aabba41d5e1 Mon Sep 17 00:00:00 2001
+From: annitya <annitya@users.noreply.github.com>
+Date: Sat, 10 Oct 2026 19:42:13 +0000
+Subject: [PATCH] winusb: implement pipe abort
+
+---
+ dlls/wineusb.sys/unixlib.c | 37 +++++++++++++++++++------
+ dlls/wineusb.sys/unixlib.h |  8 ++++++
+ dlls/wineusb.sys/wineusb.c | 56 ++++++++++++++++++++++++++++++++++++++
+ dlls/winusb/main.c         | 53 ++++++++++++++++++++++++++++++++++++
+ dlls/winusb/winusb.spec    |  2 +-
+ include/wine/wineusb.h     |  7 +++++
+ include/winusb.h           |  1 +
+ 7 files changed, 154 insertions(+), 10 deletions(-)
+
+diff --git a/dlls/wineusb.sys/unixlib.c b/dlls/wineusb.sys/unixlib.c
+index 3b064350128..dfff5397aa9 100644
+--- a/dlls/wineusb.sys/unixlib.c
++++ b/dlls/wineusb.sys/unixlib.c
+@@ -737,9 +737,9 @@ static NTSTATUS usb_release_interface(void *args)
+     return STATUS_SUCCESS;
+ }
+ 
+-static NTSTATUS usb_reset_pipe(void *args)
++static NTSTATUS usb_validate_pipe(void *args)
+ {
+-    const struct usb_reset_pipe_params *params = args;
++    const struct usb_validate_pipe_params *params = args;
+     struct unix_device *physical = params->device->parent ? params->device->parent : params->device;
+     struct libusb_config_descriptor *config;
+     const struct libusb_interface *interface;
+@@ -752,12 +752,7 @@ static NTSTATUS usb_reset_pipe(void *args)
+             (unsigned int)params->interface_index >= ARRAY_SIZE(physical->claimed_interfaces))
+         return STATUS_INVALID_PARAMETER;
+ 
+-    /* The default control pipe has no halt state or data toggle to reset. */
+-    if (!params->endpoint)
+-    {
+-        TRACE("Default control pipe needs no reset.\n");
+-        return STATUS_SUCCESS;
+-    }
++    if (!params->endpoint) return STATUS_SUCCESS;
+ 
+     ret = libusb_get_active_config_descriptor(libusb_get_device(physical->handle), &config);
+     if (ret < 0) return status_from_libusb_error(ret);
+@@ -773,7 +768,30 @@ static NTSTATUS usb_reset_pipe(void *args)
+         }
+     }
+     libusb_free_config_descriptor(config);
+-    if (!valid) return STATUS_NO_MORE_ENTRIES;
++    return valid ? STATUS_SUCCESS : STATUS_NO_MORE_ENTRIES;
++}
++
++static NTSTATUS usb_reset_pipe(void *args)
++{
++    const struct usb_reset_pipe_params *params = args;
++    struct usb_validate_pipe_params validate_params =
++    {
++        .device = params->device,
++        .interface_index = params->interface_index,
++        .endpoint = params->endpoint,
++    };
++    struct unix_device *physical = params->device->parent ? params->device->parent : params->device;
++    NTSTATUS status;
++    int ret;
++
++    if ((status = usb_validate_pipe(&validate_params))) return status;
++
++    /* The default control pipe has no halt state or data toggle to reset. */
++    if (!params->endpoint)
++    {
++        TRACE("Default control pipe needs no reset.\n");
++        return STATUS_SUCCESS;
++    }
+ 
+     if (params->claim)
+     {
+@@ -1222,4 +1240,5 @@ const unixlib_entry_t __wine_unix_call_funcs[] =
+     X(usb_read_pipe),
+     X(usb_free_transfer),
+     X(usb_write_pipe),
++    X(usb_validate_pipe),
+ };
+diff --git a/dlls/wineusb.sys/unixlib.h b/dlls/wineusb.sys/unixlib.h
+index fd330140ae3..8bb3f9bc693 100644
+--- a/dlls/wineusb.sys/unixlib.h
++++ b/dlls/wineusb.sys/unixlib.h
+@@ -124,6 +124,13 @@ struct usb_reset_pipe_params
+     UINT8 claim;
+ };
+ 
++struct usb_validate_pipe_params
++{
++    struct unix_device *device;
++    INT16 interface_index;
++    UINT8 endpoint;
++};
++
+ struct usb_pipe_transfer_params
+ {
+     struct unix_device *device;
+@@ -163,6 +170,7 @@ enum unix_funcs
+     unix_usb_read_pipe,
+     unix_usb_free_transfer,
+     unix_usb_write_pipe,
++    unix_usb_validate_pipe,
+ };
+ 
+ #endif
+diff --git a/dlls/wineusb.sys/wineusb.c b/dlls/wineusb.sys/wineusb.c
+index cdeaf55b57b..0bd1c6c99ae 100644
+--- a/dlls/wineusb.sys/wineusb.c
++++ b/dlls/wineusb.sys/wineusb.c
+@@ -766,11 +766,18 @@ static NTSTATUS WINAPI driver_ioctl(DEVICE_OBJECT *device_obj, IRP *irp)
+     struct usb_set_altsetting_params set_params;
+     struct usb_release_interface_params release_params;
+     struct usb_reset_pipe_params reset_params;
++    struct usb_validate_pipe_params validate_params;
++    struct usb_cancel_transfer_params cancel_params;
+     struct usb_pipe_transfer_params pipe_params;
+     struct wineusb_interface_descriptor_request *descriptor_request;
+     struct wineusb_set_altsetting_request *set_request;
+     struct wineusb_reset_pipe_request *reset_request;
++    struct wineusb_abort_pipe_request *abort_request;
+     struct wineusb_pipe_transfer_request *pipe_request;
++    LIST_ENTRY *entry, *mark;
++    IRP *queued_irp;
++    ULONG code;
++    unsigned int cancelled;
+     USB_INTERFACE_DESCRIPTOR *descriptor;
+     INT16 *associated_interface;
+     INT16 interface_index;
+@@ -1008,6 +1015,55 @@ static NTSTATUS WINAPI driver_ioctl(DEVICE_OBJECT *device_obj, IRP *irp)
+             LeaveCriticalSection(&wineusb_cs);
+         }
+     }
++    else if (stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_WINEUSB_ABORT_PIPE)
++    {
++        if (stack->Parameters.DeviceIoControl.InputBufferLength < sizeof(*abort_request))
++            status = STATUS_INVALID_PARAMETER;
++        else
++        {
++            device = device_obj->DeviceExtension;
++            abort_request = irp->AssociatedIrp.SystemBuffer;
++            validate_params.device = device->unix_device;
++            validate_params.interface_index = abort_request->interface_index;
++            validate_params.endpoint = abort_request->endpoint;
++
++            EnterCriticalSection(&wineusb_cs);
++            if (device->removed)
++                status = STATUS_DELETE_PENDING;
++            else if (device->interface_index < 0)
++                status = STATUS_INVALID_DEVICE_REQUEST;
++            else if (!(status = WINE_UNIX_CALL(unix_usb_validate_pipe, &validate_params)))
++            {
++                cancelled = 0;
++                mark = &device->irp_list;
++                for (entry = mark->Flink; entry != mark; entry = entry->Flink)
++                {
++                    queued_irp = CONTAINING_RECORD(entry, IRP, Tail.Overlay.ListEntry);
++                    code = IoGetCurrentIrpStackLocation(queued_irp)->Parameters.DeviceIoControl.IoControlCode;
++                    if (!abort_request->endpoint)
++                    {
++                        if (code != IOCTL_WINEUSB_CONTROL_TRANSFER) continue;
++                    }
++                    else
++                    {
++                        struct wineusb_pipe_transfer_request *pending_request;
++
++                        if (code != IOCTL_WINEUSB_READ_PIPE && code != IOCTL_WINEUSB_WRITE_PIPE) continue;
++                        pending_request = queued_irp->AssociatedIrp.SystemBuffer;
++                        if (pending_request->interface_index != abort_request->interface_index ||
++                                pending_request->endpoint != abort_request->endpoint)
++                            continue;
++                    }
++                    cancel_params.transfer = queued_irp->Tail.Overlay.DriverContext[0];
++                    WINE_UNIX_CALL(unix_usb_cancel_transfer, &cancel_params);
++                    ++cancelled;
++                }
++                TRACE("Requested cancellation of %u transfers on pipe %#x, interface %d.\n",
++                        cancelled, abort_request->endpoint, abort_request->interface_index);
++            }
++            LeaveCriticalSection(&wineusb_cs);
++        }
++    }
+     else if (stack->Parameters.DeviceIoControl.IoControlCode != IOCTL_WINEUSB_GET_DEVICE_INFO)
+         status = STATUS_INVALID_DEVICE_REQUEST;
+     else if (stack->Parameters.DeviceIoControl.OutputBufferLength < sizeof(*info))
+diff --git a/dlls/winusb/main.c b/dlls/winusb/main.c
+index a1ad35bb3ae..2aa7e6b9458 100644
+--- a/dlls/winusb/main.c
++++ b/dlls/winusb/main.c
+@@ -405,6 +405,59 @@ BOOL WINAPI WinUsb_SetCurrentAlternateSetting(WINUSB_INTERFACE_HANDLE handle, UC
+     return TRUE;
+ }
+ 
++/***********************************************************************
++ *           WinUsb_AbortPipe (winusb.@)
++ */
++BOOL WINAPI WinUsb_AbortPipe(WINUSB_INTERFACE_HANDLE handle, UCHAR pipe_id)
++{
++    struct wineusb_abort_pipe_request request = {0};
++    struct winusb_interface *interface;
++    OVERLAPPED overlapped = {0};
++    HANDLE device = NULL;
++    DWORD size = 0, error = ERROR_INVALID_HANDLE;
++    BOOL ret;
++
++    TRACE("handle %p, pipe %#x.\n", handle, pipe_id);
++
++    AcquireSRWLockExclusive(&interface_lock);
++    LIST_FOR_EACH_ENTRY(interface, &interface_list, struct winusb_interface, entry)
++    {
++        if (interface == handle)
++        {
++            request.interface_index = interface->interface_index;
++            request.endpoint = pipe_id;
++            if (!DuplicateHandle(GetCurrentProcess(), interface->device, GetCurrentProcess(),
++                    &device, 0, FALSE, DUPLICATE_SAME_ACCESS))
++                error = GetLastError();
++            break;
++        }
++    }
++    ReleaseSRWLockExclusive(&interface_lock);
++
++    if (!device)
++    {
++        SetLastError(error);
++        return FALSE;
++    }
++    if (!(overlapped.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL)))
++    {
++        error = GetLastError();
++        CloseHandle(device);
++        SetLastError(error);
++        return FALSE;
++    }
++
++    ret = DeviceIoControl(device, IOCTL_WINEUSB_ABORT_PIPE, &request, sizeof(request),
++            NULL, 0, &size, &overlapped);
++    if (!ret && GetLastError() == ERROR_IO_PENDING)
++        ret = GetOverlappedResult(device, &overlapped, &size, TRUE);
++    error = ret ? ERROR_SUCCESS : GetLastError();
++    CloseHandle(overlapped.hEvent);
++    CloseHandle(device);
++    if (!ret) SetLastError(error);
++    return ret;
++}
++
+ /***********************************************************************
+  *           WinUsb_ResetPipe (winusb.@)
+  */
+diff --git a/dlls/winusb/winusb.spec b/dlls/winusb/winusb.spec
+index 056b925e9fb..01cf5653279 100644
+--- a/dlls/winusb/winusb.spec
++++ b/dlls/winusb/winusb.spec
+@@ -1,4 +1,4 @@
+-@ stub WinUsb_AbortPipe
++@ stdcall WinUsb_AbortPipe(ptr long)
+ @ stdcall WinUsb_ControlTransfer(ptr int64 ptr long ptr ptr)
+ @ stub WinUsb_FlushPipe
+ @ stdcall WinUsb_Free(ptr)
+diff --git a/include/wine/wineusb.h b/include/wine/wineusb.h
+index 77f98c86cfb..1443ca15054 100644
+--- a/include/wine/wineusb.h
++++ b/include/wine/wineusb.h
+@@ -24,6 +24,7 @@
+ #define IOCTL_WINEUSB_RESET_PIPE CTL_CODE(FILE_DEVICE_USB, 0x807, METHOD_BUFFERED, FILE_ANY_ACCESS)
+ #define IOCTL_WINEUSB_READ_PIPE CTL_CODE(FILE_DEVICE_USB, 0x808, METHOD_OUT_DIRECT, FILE_ANY_ACCESS)
+ #define IOCTL_WINEUSB_WRITE_PIPE CTL_CODE(FILE_DEVICE_USB, 0x809, METHOD_IN_DIRECT, FILE_ANY_ACCESS)
++#define IOCTL_WINEUSB_ABORT_PIPE CTL_CODE(FILE_DEVICE_USB, 0x80a, METHOD_BUFFERED, FILE_ANY_ACCESS)
+ #define WINEUSB_DEVICE_INFO_MAGIC 0x42535557 /* "WUSB" */
+ 
+ struct wineusb_device_info
+@@ -71,4 +72,10 @@ struct wineusb_pipe_transfer_request
+     UINT8 claim;
+ };
+ 
++struct wineusb_abort_pipe_request
++{
++    INT16 interface_index;
++    UINT8 endpoint;
++};
++
+ #endif /* __WINE_WINEUSB_H */
+diff --git a/include/winusb.h b/include/winusb.h
+index d6470f6b707..2008d415d10 100644
+--- a/include/winusb.h
++++ b/include/winusb.h
+@@ -38,6 +38,7 @@ typedef struct _WINUSB_SETUP_PACKET
+ 
+ #define DEVICE_SPEED 0x01
+ 
++BOOL WINAPI WinUsb_AbortPipe(WINUSB_INTERFACE_HANDLE, UCHAR);
+ BOOL WINAPI WinUsb_Free(WINUSB_INTERFACE_HANDLE);
+ BOOL WINAPI WinUsb_ControlTransfer(WINUSB_INTERFACE_HANDLE, WINUSB_SETUP_PACKET, PUCHAR, ULONG, PULONG, LPOVERLAPPED);
+ BOOL WINAPI WinUsb_GetAssociatedInterface(WINUSB_INTERFACE_HANDLE, UCHAR, PWINUSB_INTERFACE_HANDLE);
+-- 
+2.55.0
+
