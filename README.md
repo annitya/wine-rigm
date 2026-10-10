@@ -32,6 +32,10 @@ The patches are ordered:
    libusb to switch it, and releases the claim when the WinUSB handle is freed.
    On Linux, libusb can detach and later reattach a host driver for that
    interface when a change is necessary.
+10. Implement `WinUsb_ResetPipe`. A noncontrol pipe is checked against its
+    interface's descriptors and reset with `libusb_clear_halt()`. A host driver
+    already owning an interface is left attached. The default control pipe has
+    no halt state or data toggle to reset.
 
 The existing `SETUPAPX.dll` shim and patched `connectivity.dll` are not in this
 repository. Rig Manager currently needs those preexisting local changes.
@@ -90,7 +94,9 @@ alternate setting 0. `WinUsb_GetAssociatedInterface(0)` resolves interface 1,
 and `WinUsb_QueryInterfaceSettings` returns its descriptor. A `GET_INTERFACE`
 request for interface 1 fails during libusb submission with an I/O error.
 Patch 8 reads the current setting from sysfs for interfaces 0 through 5.
-Rig Manager then retrieves four string descriptors and calls
-`WinUsb_SetCurrentAlternateSetting`, which aborted as a stub. Patch 9 builds,
-but needs a new run with the Kemper attached to verify the requested setting
-and identify the next call.
+Rig Manager then retrieves four string descriptors and requests alternate
+setting 1 on interface 1 twice. Patch 9 rejects both requests because that
+setting is absent from the active configuration. Interface 1 reports itself
+as a USB Audio Control interface. Rig Manager continues and reaches
+`WinUsb_ResetPipe`, which was the next stub. Patch 10 implements the reset;
+the next run must confirm the pipe ID and result with the Kemper attached.
