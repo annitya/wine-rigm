@@ -36,6 +36,9 @@ The patches are ordered:
     interface's descriptors and reset with `libusb_clear_halt()`. A host driver
     already owning an interface is left attached. The default control pipe has
     no halt state or data toggle to reset.
+11. Implement `WinUsb_ReadPipe` for bulk and interrupt IN endpoints, including
+    synchronous and overlapped reads. Pending transfers retain their buffers
+    until the driver completes the request. Reads do not detach host drivers.
 
 The existing `SETUPAPX.dll` shim and patched `connectivity.dll` are not in this
 repository. Rig Manager currently needs those preexisting local changes.
@@ -98,5 +101,8 @@ Rig Manager then retrieves four string descriptors and requests alternate
 setting 1 on interface 1 twice. Patch 9 rejects both requests because that
 setting is absent from the active configuration. Interface 1 reports itself
 as a USB Audio Control interface. Rig Manager continues and reaches
-`WinUsb_ResetPipe`, which was the next stub. Patch 10 implements the reset;
-the next run must confirm the pipe ID and result with the Kemper attached.
+`WinUsb_ResetPipe`, which was the next stub. Patch 10 successfully resets
+endpoint `0x82` on control interface 0. Rig Manager immediately calls
+`WinUsb_ReadPipe`, which aborted as a stub; it later calls the still unimplemented
+`WinUsb_AbortPipe`. Patch 11 implements reads and needs a run with the Kemper
+attached to confirm the request parameters, transfer result, and next call.
