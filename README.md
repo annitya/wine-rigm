@@ -19,6 +19,8 @@ The patches are ordered:
    to libusb, supporting both synchronous and overlapped callers.
 5. Implement `WinUsb_QueryInterfaceSettings` using the active libusb
    configuration for the opened interface, including alternate settings.
+6. Implement `WinUsb_GetCurrentAlternateSetting` with a synchronous USB
+   `GET_INTERFACE` control request for the opened interface.
 
 The existing `SETUPAPX.dll` shim and patched `connectivity.dll` are not in this
 repository. Rig Manager currently needs those preexisting local changes.
@@ -70,6 +72,8 @@ directories remain available. Pass `--help` for path overrides.
 Physical Rig Manager runs confirmed that `WinUsb_Initialize` succeeds,
 `DEVICE_SPEED` reports `0x03`, and three synchronous control transfers return
 the 18-byte device descriptor plus 9-byte and 365-byte configuration
-descriptors. The next call was `WinUsb_QueryInterfaceSettings`, which aborted
-as a stub. Patch 5 compiles, but needs a new run with the Kemper attached to
-verify the returned interface descriptor and identify the next call.
+descriptors. `WinUsb_QueryInterfaceSettings` also succeeds for alternate
+setting 0, returning interface 0 with four endpoints. The next call was
+`WinUsb_GetCurrentAlternateSetting`, which aborted as a stub. Patch 6 builds,
+but needs a new run with the Kemper attached to verify the USB `GET_INTERFACE`
+request and identify the next call.

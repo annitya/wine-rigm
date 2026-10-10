@@ -1,0 +1,98 @@
+From 95cd58dd4ba819f06da58ccc84ad6f651be928ad Mon Sep 17 00:00:00 2001
+From: annitya <annitya@users.noreply.github.com>
+Date: Sat, 10 Oct 2026 18:13:06 +0000
+Subject: [PATCH] winusb: query current alternate setting from device
+
+---
+ dlls/winusb/main.c      | 48 +++++++++++++++++++++++++++++++++++++++++
+ dlls/winusb/winusb.spec |  2 +-
+ include/winusb.h        |  1 +
+ 3 files changed, 50 insertions(+), 1 deletion(-)
+
+diff --git a/dlls/winusb/main.c b/dlls/winusb/main.c
+index 19bfdb066fe..e19c1f3ac12 100644
+--- a/dlls/winusb/main.c
++++ b/dlls/winusb/main.c
+@@ -222,6 +222,54 @@ BOOL WINAPI WinUsb_Free(WINUSB_INTERFACE_HANDLE handle)
+     return TRUE;
+ }
+ 
++/***********************************************************************
++ *           WinUsb_GetCurrentAlternateSetting (winusb.@)
++ */
++BOOL WINAPI WinUsb_GetCurrentAlternateSetting(WINUSB_INTERFACE_HANDLE handle, PUCHAR setting)
++{
++    WINUSB_SETUP_PACKET setup = {0x81, 0x0a, 0, 0, 1};
++    struct winusb_interface *interface;
++    ULONG transferred = 0;
++    UCHAR current;
++    BOOL found = FALSE;
++
++    TRACE("handle %p, setting %p.\n", handle, setting);
++
++    AcquireSRWLockShared(&interface_lock);
++    LIST_FOR_EACH_ENTRY(interface, &interface_list, struct winusb_interface, entry)
++    {
++        if (interface == handle)
++        {
++            setup.Index = interface->interface_index;
++            found = TRUE;
++            break;
++        }
++    }
++    ReleaseSRWLockShared(&interface_lock);
++
++    if (!found)
++    {
++        SetLastError(ERROR_INVALID_HANDLE);
++        return FALSE;
++    }
++    if (!setting)
++    {
++        SetLastError(ERROR_INVALID_PARAMETER);
++        return FALSE;
++    }
++    if (!WinUsb_ControlTransfer(handle, setup, &current, sizeof(current), &transferred, NULL))
++        return FALSE;
++    if (transferred != sizeof(current))
++    {
++        SetLastError(ERROR_INVALID_DATA);
++        return FALSE;
++    }
++
++    *setting = current;
++    TRACE("current alternate setting %u.\n", current);
++    return TRUE;
++}
++
+ /***********************************************************************
+  *           WinUsb_QueryDeviceInformation (winusb.@)
+  */
+diff --git a/dlls/winusb/winusb.spec b/dlls/winusb/winusb.spec
+index 98bdaa06c87..8c01d9ad035 100644
+--- a/dlls/winusb/winusb.spec
++++ b/dlls/winusb/winusb.spec
+@@ -3,7 +3,7 @@
+ @ stub WinUsb_FlushPipe
+ @ stdcall WinUsb_Free(ptr)
+ @ stub WinUsb_GetAssociatedInterface
+-@ stub WinUsb_GetCurrentAlternateSetting
++@ stdcall WinUsb_GetCurrentAlternateSetting(ptr ptr)
+ @ stub WinUsb_GetDescriptor
+ @ stub WinUsb_GetOverlappedResult
+ @ stub WinUsb_GetPipePolicy
+diff --git a/include/winusb.h b/include/winusb.h
+index 3f714754cd2..890e702a785 100644
+--- a/include/winusb.h
++++ b/include/winusb.h
+@@ -40,6 +40,7 @@ typedef struct _WINUSB_SETUP_PACKET
+ 
+ BOOL WINAPI WinUsb_Free(WINUSB_INTERFACE_HANDLE);
+ BOOL WINAPI WinUsb_ControlTransfer(WINUSB_INTERFACE_HANDLE, WINUSB_SETUP_PACKET, PUCHAR, ULONG, PULONG, LPOVERLAPPED);
++BOOL WINAPI WinUsb_GetCurrentAlternateSetting(WINUSB_INTERFACE_HANDLE, PUCHAR);
+ BOOL WINAPI WinUsb_Initialize(HANDLE, PWINUSB_INTERFACE_HANDLE);
+ BOOL WINAPI WinUsb_QueryDeviceInformation(WINUSB_INTERFACE_HANDLE, ULONG, PULONG, PVOID);
+ BOOL WINAPI WinUsb_QueryInterfaceSettings(WINUSB_INTERFACE_HANDLE, UCHAR, PUSB_INTERFACE_DESCRIPTOR);
+-- 
+2.55.0
+
