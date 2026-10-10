@@ -12,7 +12,7 @@ PROTON_DIR     Defaults to RIGPROTON, or:
 COMPATDATA_DIR Defaults to STEAM_COMPAT_DATA_PATH; must contain the existing pfx/.
 EXE_PATH       Optional Linux path; defaults to the Kemper Amps installation.
 
-Restarts Wine in this prefix, updates all three USB patches, and starts Rig Manager.
+Restarts Wine in this prefix, updates all three USB modules, and starts Rig Manager.
 Original files are backed up once as *.rigm-original.
 Logs are written to the directory from which this script is started:
   rigmanager-winusb-real.log  Script output and Proton launcher output
@@ -141,7 +141,7 @@ fi
 printf '\nRelevant USB trace lines:\n'
 for trace in "$log_file" "$proton_log"; do
     if [[ -f "$trace" ]]; then
-        grep -iE 'GET_DEVICE_INFO|WinUsb_|DEVICE_SPEED|device speed|interface index|unimplemented' "$trace" || true
+        grep -iE 'GET_DEVICE_INFO|WinUsb_|DEVICE_SPEED|device speed|interface index|control transfer|unimplemented' "$trace" || true
     fi
 done
 exit "$launch_status"

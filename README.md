@@ -14,6 +14,9 @@ The patches are ordered:
    `133e:0004` control interface. This is a **local compatibility workaround**;
    it is separate so the first two patches can be developed for an upstream
    Wine submission without a vendor ID check.
+4. Implement `WinUsb_ControlTransfer` through the opened `wineusb.sys` device.
+   It forwards raw setup packets and data through an asynchronous private IOCTL
+   to libusb, supporting both synchronous and overlapped callers.
 
 The existing `SETUPAPX.dll` shim and patched `connectivity.dll` are not in this
 repository. Rig Manager currently needs those preexisting local changes.
@@ -61,8 +64,7 @@ Rig Manager. In the directory from which you start the script, it writes
 `steam-<SteamGameId>.log` for Proton's Wine trace. DXVK logs also use that
 directory. Pass `--help` for path overrides.
 
-The first two API implementations compile and the patch series applies
-cleanly. A physical Rig Manager run is still needed to confirm that
-`WinUsb_Initialize` succeeds and that `DEVICE_SPEED` reports `0x03` for the
-currently observed high-speed Kemper connection. The next WinUSB call has not
-been investigated.
+The first physical Rig Manager run confirmed that `WinUsb_Initialize` succeeds
+and `DEVICE_SPEED` reports `0x03`. The next call was `WinUsb_ControlTransfer`,
+which previously aborted as a stub. Patch 4 compiles, but needs a new run with
+the Kemper attached to verify the actual control requests and responses.
