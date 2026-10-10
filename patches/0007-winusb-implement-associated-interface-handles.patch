@@ -1,0 +1,390 @@
+From fa9b9621d79505fc5aaa5e493b9a51e53d5a9a10 Mon Sep 17 00:00:00 2001
+From: annitya <annitya@users.noreply.github.com>
+Date: Sat, 10 Oct 2026 18:17:30 +0000
+Subject: [PATCH] winusb: implement associated interface handles
+
+---
+ dlls/wineusb.sys/unixlib.c |  39 +++++++++++++
+ dlls/wineusb.sys/unixlib.h |   9 +++
+ dlls/wineusb.sys/wineusb.c |  41 +++++++++++--
+ dlls/winusb/main.c         | 115 ++++++++++++++++++++++++++++++++++++-
+ dlls/winusb/winusb.spec    |   2 +-
+ include/wine/wineusb.h     |   7 +++
+ include/winusb.h           |   1 +
+ 7 files changed, 206 insertions(+), 8 deletions(-)
+
+diff --git a/dlls/wineusb.sys/unixlib.c b/dlls/wineusb.sys/unixlib.c
+index cd0664b56fb..f37d8672439 100644
+--- a/dlls/wineusb.sys/unixlib.c
++++ b/dlls/wineusb.sys/unixlib.c
+@@ -534,6 +534,44 @@ static NTSTATUS usb_get_interface_descriptor(void *args)
+     return status;
+ }
+ 
++static NTSTATUS usb_get_associated_interface(void *args)
++{
++    const struct usb_get_associated_interface_params *params = args;
++    struct libusb_config_descriptor *config;
++    const struct libusb_interface *interface;
++    NTSTATUS status = STATUS_NO_MORE_ENTRIES;
++    unsigned int i, target;
++    int ret;
++
++    ret = libusb_get_active_config_descriptor(libusb_get_device(params->device->handle), &config);
++    if (ret < 0)
++    {
++        WARN("Failed to get active configuration: %s.\n", libusb_strerror(ret));
++        return ret == LIBUSB_ERROR_NO_DEVICE ? STATUS_DEVICE_NOT_CONNECTED : STATUS_UNSUCCESSFUL;
++    }
++
++    for (i = 0; i < config->bNumInterfaces; ++i)
++    {
++        interface = &config->interface[i];
++        if (!interface->num_altsetting ||
++                interface->altsetting[0].bInterfaceNumber != params->primary_index)
++            continue;
++
++        target = i + 1 + params->associated_index;
++        if (target < config->bNumInterfaces && config->interface[target].num_altsetting)
++        {
++            *params->interface_index = config->interface[target].altsetting[0].bInterfaceNumber;
++            TRACE("Primary interface %d associated index %u is interface %d.\n",
++                    params->primary_index, params->associated_index, *params->interface_index);
++            status = STATUS_SUCCESS;
++        }
++        break;
++    }
++
++    libusb_free_config_descriptor(config);
++    return status;
++}
++
+ struct pipe
+ {
+     unsigned char endpoint;
+@@ -805,4 +843,5 @@ const unixlib_entry_t __wine_unix_call_funcs[] =
+     X(usb_destroy_device),
+     X(usb_submit_control),
+     X(usb_get_interface_descriptor),
++    X(usb_get_associated_interface),
+ };
+diff --git a/dlls/wineusb.sys/unixlib.h b/dlls/wineusb.sys/unixlib.h
+index 765f87c4f06..dfeca622d05 100644
+--- a/dlls/wineusb.sys/unixlib.h
++++ b/dlls/wineusb.sys/unixlib.h
+@@ -87,6 +87,14 @@ struct usb_get_interface_descriptor_params
+     USB_INTERFACE_DESCRIPTOR *descriptor;
+ };
+ 
++struct usb_get_associated_interface_params
++{
++    struct unix_device *device;
++    INT16 primary_index;
++    UINT8 associated_index;
++    INT16 *interface_index;
++};
++
+ struct usb_destroy_device_params
+ {
+     struct unix_device *device;
+@@ -102,6 +110,7 @@ enum unix_funcs
+     unix_usb_destroy_device,
+     unix_usb_submit_control,
+     unix_usb_get_interface_descriptor,
++    unix_usb_get_associated_interface,
+ };
+ 
+ #endif
+diff --git a/dlls/wineusb.sys/wineusb.c b/dlls/wineusb.sys/wineusb.c
+index 5f2817e55a6..e00fab2e68b 100644
+--- a/dlls/wineusb.sys/wineusb.c
++++ b/dlls/wineusb.sys/wineusb.c
+@@ -754,8 +754,11 @@ static NTSTATUS WINAPI driver_ioctl(DEVICE_OBJECT *device_obj, IRP *irp)
+     struct wineusb_control_transfer *setup;
+     struct usb_submit_control_params params;
+     struct usb_get_interface_descriptor_params descriptor_params;
++    struct usb_get_associated_interface_params associated_params;
++    struct wineusb_interface_descriptor_request *descriptor_request;
+     USB_INTERFACE_DESCRIPTOR *descriptor;
+-    UCHAR alternate_setting;
++    INT16 *associated_interface;
++    UCHAR associated_index;
+     void *buffer = NULL;
+     NTSTATUS status;
+ 
+@@ -800,7 +803,7 @@ static NTSTATUS WINAPI driver_ioctl(DEVICE_OBJECT *device_obj, IRP *irp)
+     }
+     else if (stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_WINEUSB_GET_INTERFACE_DESCRIPTOR)
+     {
+-        if (stack->Parameters.DeviceIoControl.InputBufferLength < sizeof(alternate_setting))
++        if (stack->Parameters.DeviceIoControl.InputBufferLength < sizeof(*descriptor_request))
+             status = STATUS_INVALID_PARAMETER;
+         else if (stack->Parameters.DeviceIoControl.OutputBufferLength < sizeof(*descriptor))
+             status = STATUS_BUFFER_TOO_SMALL;
+@@ -808,10 +811,10 @@ static NTSTATUS WINAPI driver_ioctl(DEVICE_OBJECT *device_obj, IRP *irp)
+         {
+             device = device_obj->DeviceExtension;
+             descriptor = irp->AssociatedIrp.SystemBuffer;
+-            alternate_setting = *(UCHAR *)descriptor;
++            descriptor_request = irp->AssociatedIrp.SystemBuffer;
+             descriptor_params.device = device->unix_device;
+-            descriptor_params.interface_index = device->interface_index;
+-            descriptor_params.alternate_setting = alternate_setting;
++            descriptor_params.interface_index = descriptor_request->interface_index;
++            descriptor_params.alternate_setting = descriptor_request->alternate_setting;
+             descriptor_params.descriptor = descriptor;
+ 
+             EnterCriticalSection(&wineusb_cs);
+@@ -826,6 +829,34 @@ static NTSTATUS WINAPI driver_ioctl(DEVICE_OBJECT *device_obj, IRP *irp)
+                 irp->IoStatus.Information = sizeof(*descriptor);
+         }
+     }
++    else if (stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_WINEUSB_GET_ASSOCIATED_INTERFACE)
++    {
++        if (stack->Parameters.DeviceIoControl.InputBufferLength < sizeof(associated_index))
++            status = STATUS_INVALID_PARAMETER;
++        else if (stack->Parameters.DeviceIoControl.OutputBufferLength < sizeof(*associated_interface))
++            status = STATUS_BUFFER_TOO_SMALL;
++        else
++        {
++            device = device_obj->DeviceExtension;
++            associated_interface = irp->AssociatedIrp.SystemBuffer;
++            associated_index = *(UCHAR *)associated_interface;
++            associated_params.device = device->unix_device;
++            associated_params.primary_index = device->interface_index;
++            associated_params.associated_index = associated_index;
++            associated_params.interface_index = associated_interface;
++
++            EnterCriticalSection(&wineusb_cs);
++            if (device->removed)
++                status = STATUS_DELETE_PENDING;
++            else if (device->interface_index < 0)
++                status = STATUS_INVALID_DEVICE_REQUEST;
++            else
++                status = WINE_UNIX_CALL(unix_usb_get_associated_interface, &associated_params);
++            LeaveCriticalSection(&wineusb_cs);
++            if (status == STATUS_SUCCESS)
++                irp->IoStatus.Information = sizeof(*associated_interface);
++        }
++    }
+     else if (stack->Parameters.DeviceIoControl.IoControlCode != IOCTL_WINEUSB_GET_DEVICE_INFO)
+         status = STATUS_INVALID_DEVICE_REQUEST;
+     else if (stack->Parameters.DeviceIoControl.OutputBufferLength < sizeof(*info))
+diff --git a/dlls/winusb/main.c b/dlls/winusb/main.c
+index e19c1f3ac12..c901c33f7b4 100644
+--- a/dlls/winusb/main.c
++++ b/dlls/winusb/main.c
+@@ -36,6 +36,9 @@ struct winusb_interface
+     struct list entry;
+     HANDLE device;
+     INT16 interface_index;
++    struct winusb_interface *parent;
++    UCHAR associated_index;
++    BOOL associated;
+ };
+ 
+ static struct list interface_list = LIST_INIT(interface_list);
+@@ -189,12 +192,115 @@ BOOL WINAPI WinUsb_ControlTransfer(WINUSB_INTERFACE_HANDLE handle, WINUSB_SETUP_
+     return ret;
+ }
+ 
++/***********************************************************************
++ *           WinUsb_GetAssociatedInterface (winusb.@)
++ */
++BOOL WINAPI WinUsb_GetAssociatedInterface(WINUSB_INTERFACE_HANDLE handle, UCHAR index,
++        PWINUSB_INTERFACE_HANDLE associated_handle)
++{
++    struct winusb_interface *interface, *associated;
++    OVERLAPPED overlapped = {0};
++    HANDLE device = NULL;
++    INT16 interface_index;
++    DWORD size = 0, error = ERROR_INVALID_HANDLE;
++    BOOL ret, found = FALSE;
++
++    TRACE("handle %p, index %u, associated_handle %p.\n", handle, index, associated_handle);
++
++    AcquireSRWLockExclusive(&interface_lock);
++    LIST_FOR_EACH_ENTRY(interface, &interface_list, struct winusb_interface, entry)
++    {
++        if (interface == handle)
++        {
++            if (!interface->associated && !DuplicateHandle(GetCurrentProcess(), interface->device,
++                    GetCurrentProcess(), &device, 0, FALSE, DUPLICATE_SAME_ACCESS))
++                error = GetLastError();
++            break;
++        }
++    }
++    ReleaseSRWLockExclusive(&interface_lock);
++
++    if (!device)
++    {
++        SetLastError(error);
++        return FALSE;
++    }
++    if (!associated_handle)
++    {
++        CloseHandle(device);
++        SetLastError(ERROR_INVALID_PARAMETER);
++        return FALSE;
++    }
++    *associated_handle = NULL;
++    if (index == 0xff)
++    {
++        CloseHandle(device);
++        SetLastError(ERROR_INVALID_PARAMETER);
++        return FALSE;
++    }
++    if (!(overlapped.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL)))
++    {
++        CloseHandle(device);
++        return FALSE;
++    }
++
++    ret = DeviceIoControl(device, IOCTL_WINEUSB_GET_ASSOCIATED_INTERFACE, &index, sizeof(index),
++            &interface_index, sizeof(interface_index), &size, &overlapped);
++    if (!ret && GetLastError() == ERROR_IO_PENDING)
++        ret = GetOverlappedResult(device, &overlapped, &size, TRUE);
++
++    error = ret ? ERROR_SUCCESS : GetLastError();
++    CloseHandle(overlapped.hEvent);
++    if (!ret || size != sizeof(interface_index))
++    {
++        CloseHandle(device);
++        SetLastError(ret ? ERROR_INVALID_DATA : error);
++        return FALSE;
++    }
++
++    associated = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*associated));
++    if (!associated)
++    {
++        CloseHandle(device);
++        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
++        return FALSE;
++    }
++    associated->device = device;
++    associated->interface_index = interface_index;
++    associated->parent = handle;
++    associated->associated_index = index;
++    associated->associated = TRUE;
++
++    AcquireSRWLockExclusive(&interface_lock);
++    LIST_FOR_EACH_ENTRY(interface, &interface_list, struct winusb_interface, entry)
++    {
++        if (interface == handle) found = TRUE;
++        if (interface->parent == handle && interface->associated_index == index)
++            error = ERROR_ALREADY_EXISTS;
++    }
++    if (found && error != ERROR_ALREADY_EXISTS)
++        list_add_tail(&interface_list, &associated->entry);
++    ReleaseSRWLockExclusive(&interface_lock);
++
++    if (!found || error == ERROR_ALREADY_EXISTS)
++    {
++        CloseHandle(device);
++        HeapFree(GetProcessHeap(), 0, associated);
++        SetLastError(found ? ERROR_ALREADY_EXISTS : ERROR_INVALID_HANDLE);
++        return FALSE;
++    }
++
++    *associated_handle = associated;
++    TRACE("created associated interface %p for interface %d.\n", associated, interface_index);
++    return TRUE;
++}
++
+ /***********************************************************************
+  *           WinUsb_Free (winusb.@)
+  */
+ BOOL WINAPI WinUsb_Free(WINUSB_INTERFACE_HANDLE handle)
+ {
+-    struct winusb_interface *interface;
++    struct winusb_interface *interface, *child;
+     BOOL found = FALSE;
+ 
+     TRACE("handle %p.\n", handle);
+@@ -204,6 +310,8 @@ BOOL WINAPI WinUsb_Free(WINUSB_INTERFACE_HANDLE handle)
+     {
+         if (interface == handle)
+         {
++            LIST_FOR_EACH_ENTRY(child, &interface_list, struct winusb_interface, entry)
++                if (child->parent == interface) child->parent = NULL;
+             list_remove(&interface->entry);
+             found = TRUE;
+             break;
+@@ -352,6 +460,7 @@ BOOL WINAPI WinUsb_QueryDeviceInformation(WINUSB_INTERFACE_HANDLE handle, ULONG
+ BOOL WINAPI WinUsb_QueryInterfaceSettings(WINUSB_INTERFACE_HANDLE handle, UCHAR alternate_setting,
+         PUSB_INTERFACE_DESCRIPTOR descriptor)
+ {
++    struct wineusb_interface_descriptor_request request = {0};
+     struct winusb_interface *interface;
+     OVERLAPPED overlapped = {0};
+     HANDLE device = NULL;
+@@ -366,6 +475,7 @@ BOOL WINAPI WinUsb_QueryInterfaceSettings(WINUSB_INTERFACE_HANDLE handle, UCHAR
+     {
+         if (interface == handle)
+         {
++            request.interface_index = interface->interface_index;
+             if (!DuplicateHandle(GetCurrentProcess(), interface->device, GetCurrentProcess(),
+                     &device, 0, FALSE, DUPLICATE_SAME_ACCESS))
+                 error = GetLastError();
+@@ -391,8 +501,9 @@ BOOL WINAPI WinUsb_QueryInterfaceSettings(WINUSB_INTERFACE_HANDLE handle, UCHAR
+         return FALSE;
+     }
+ 
++    request.alternate_setting = alternate_setting;
+     ret = DeviceIoControl(device, IOCTL_WINEUSB_GET_INTERFACE_DESCRIPTOR,
+-            &alternate_setting, sizeof(alternate_setting), descriptor, sizeof(*descriptor),
++            &request, sizeof(request), descriptor, sizeof(*descriptor),
+             &size, &overlapped);
+     if (!ret && GetLastError() == ERROR_IO_PENDING)
+         ret = GetOverlappedResult(device, &overlapped, &size, TRUE);
+diff --git a/dlls/winusb/winusb.spec b/dlls/winusb/winusb.spec
+index 8c01d9ad035..03dfb6ed730 100644
+--- a/dlls/winusb/winusb.spec
++++ b/dlls/winusb/winusb.spec
+@@ -2,7 +2,7 @@
+ @ stdcall WinUsb_ControlTransfer(ptr int64 ptr long ptr ptr)
+ @ stub WinUsb_FlushPipe
+ @ stdcall WinUsb_Free(ptr)
+-@ stub WinUsb_GetAssociatedInterface
++@ stdcall WinUsb_GetAssociatedInterface(ptr long ptr)
+ @ stdcall WinUsb_GetCurrentAlternateSetting(ptr ptr)
+ @ stub WinUsb_GetDescriptor
+ @ stub WinUsb_GetOverlappedResult
+diff --git a/include/wine/wineusb.h b/include/wine/wineusb.h
+index 328228ba0a2..2dd6872bbcd 100644
+--- a/include/wine/wineusb.h
++++ b/include/wine/wineusb.h
+@@ -17,6 +17,7 @@
+ #define IOCTL_WINEUSB_GET_DEVICE_INFO CTL_CODE(FILE_DEVICE_USB, 0x800, METHOD_BUFFERED, FILE_ANY_ACCESS)
+ #define IOCTL_WINEUSB_CONTROL_TRANSFER CTL_CODE(FILE_DEVICE_USB, 0x801, METHOD_OUT_DIRECT, FILE_ANY_ACCESS)
+ #define IOCTL_WINEUSB_GET_INTERFACE_DESCRIPTOR CTL_CODE(FILE_DEVICE_USB, 0x802, METHOD_BUFFERED, FILE_ANY_ACCESS)
++#define IOCTL_WINEUSB_GET_ASSOCIATED_INTERFACE CTL_CODE(FILE_DEVICE_USB, 0x803, METHOD_BUFFERED, FILE_ANY_ACCESS)
+ #define WINEUSB_DEVICE_INFO_MAGIC 0x42535557 /* "WUSB" */
+ 
+ struct wineusb_device_info
+@@ -37,4 +38,10 @@ struct wineusb_control_transfer
+     UINT16 length;
+ };
+ 
++struct wineusb_interface_descriptor_request
++{
++    INT16 interface_index;
++    UINT8 alternate_setting;
++};
++
+ #endif /* __WINE_WINEUSB_H */
+diff --git a/include/winusb.h b/include/winusb.h
+index 890e702a785..18d6b504282 100644
+--- a/include/winusb.h
++++ b/include/winusb.h
+@@ -40,6 +40,7 @@ typedef struct _WINUSB_SETUP_PACKET
+ 
+ BOOL WINAPI WinUsb_Free(WINUSB_INTERFACE_HANDLE);
+ BOOL WINAPI WinUsb_ControlTransfer(WINUSB_INTERFACE_HANDLE, WINUSB_SETUP_PACKET, PUCHAR, ULONG, PULONG, LPOVERLAPPED);
++BOOL WINAPI WinUsb_GetAssociatedInterface(WINUSB_INTERFACE_HANDLE, UCHAR, PWINUSB_INTERFACE_HANDLE);
+ BOOL WINAPI WinUsb_GetCurrentAlternateSetting(WINUSB_INTERFACE_HANDLE, PUCHAR);
+ BOOL WINAPI WinUsb_Initialize(HANDLE, PWINUSB_INTERFACE_HANDLE);
+ BOOL WINAPI WinUsb_QueryDeviceInformation(WINUSB_INTERFACE_HANDLE, ULONG, PULONG, PVOID);
+-- 
+2.55.0
+

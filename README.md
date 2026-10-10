@@ -21,6 +21,9 @@ The patches are ordered:
    configuration for the opened interface, including alternate settings.
 6. Implement `WinUsb_GetCurrentAlternateSetting` with a synchronous USB
    `GET_INTERFACE` control request for the opened interface.
+7. Implement `WinUsb_GetAssociatedInterface` by resolving associated interface
+   indexes from the active USB configuration. Associated handles can query
+   their own interface descriptors.
 
 The existing `SETUPAPX.dll` shim and patched `connectivity.dll` are not in this
 repository. Rig Manager currently needs those preexisting local changes.
@@ -73,7 +76,8 @@ Physical Rig Manager runs confirmed that `WinUsb_Initialize` succeeds,
 `DEVICE_SPEED` reports `0x03`, and three synchronous control transfers return
 the 18-byte device descriptor plus 9-byte and 365-byte configuration
 descriptors. `WinUsb_QueryInterfaceSettings` also succeeds for alternate
-setting 0, returning interface 0 with four endpoints. The next call was
-`WinUsb_GetCurrentAlternateSetting`, which aborted as a stub. Patch 6 builds,
-but needs a new run with the Kemper attached to verify the USB `GET_INTERFACE`
-request and identify the next call.
+setting 0, returning interface 0 with four endpoints.
+`WinUsb_GetCurrentAlternateSetting` then sends `GET_INTERFACE` and returns
+alternate setting 0. The next call was `WinUsb_GetAssociatedInterface`, which
+aborted as a stub. Patch 7 builds, but needs a new run with the Kemper attached
+to verify associated interface enumeration and identify the next call.
