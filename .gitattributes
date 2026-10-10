@@ -1,0 +1,2 @@
+# Patch files contain literal diff markers, including "+ " and "-- ".
+patches/*.patch whitespace=-blank-at-eol,-blank-at-eof

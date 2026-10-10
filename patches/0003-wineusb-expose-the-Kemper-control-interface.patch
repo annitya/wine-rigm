@@ -1,0 +1,66 @@
+From 94b5f01d8e1eab5397f19426f8990ebb29000833 Mon Sep 17 00:00:00 2001
+From: annitya <annitya@users.noreply.github.com>
+Date: Sat, 10 Oct 2026 17:32:37 +0000
+Subject: [PATCH 3/3] wineusb: expose the Kemper control interface
+
+---
+ dlls/wineusb.sys/wineusb.c | 36 ++++++++++++++++++++++++++++++++++++
+ 1 file changed, 36 insertions(+)
+
+diff --git a/dlls/wineusb.sys/wineusb.c b/dlls/wineusb.sys/wineusb.c
+index 98330f1..76b8899 100644
+--- a/dlls/wineusb.sys/wineusb.c
++++ b/dlls/wineusb.sys/wineusb.c
+@@ -100,6 +100,15 @@ static const GUID usb_device_interface_guid =
+     {0x90, 0x1f, 0x00, 0xc0, 0x4f, 0xb9, 0x51, 0xed}
+ };
+ 
++/* Kemper WinUSB device interface
++ * {FBD8DE61-48B4-4072-9A00-2BB4AC85AABF}
++ */
++static const GUID kemper_winusb_interface_guid =
++{
++    0xfbd8de61, 0x48b4, 0x4072,
++    {0x9a, 0x00, 0x2b, 0xb4, 0xac, 0x85, 0xaa, 0xbf}
++};
++
+ static void destroy_unix_device(struct unix_device *unix_device)
+ {
+     struct usb_destroy_device_params params =
+@@ -517,6 +526,33 @@ static NTSTATUS pdo_pnp(DEVICE_OBJECT *device_obj, IRP *irp)
+                 }
+             }
+ 
++            if (device->interface &&
++                device->interface_index == 0 &&
++                device->vendor == 0x133e &&
++                device->product == 0x0004)
++            {
++                UNICODE_STRING link = {0};
++                NTSTATUS status;
++
++                status = IoRegisterDeviceInterface(
++                        device_obj,
++                        &kemper_winusb_interface_guid,
++                        NULL,
++                        &link);
++
++                TRACE("Kemper WinUSB interface registration returned %#lx.\n", status);
++
++                if (NT_SUCCESS(status))
++                {
++                    status = IoSetDeviceInterfaceState(&link, TRUE);
++
++                    TRACE("Kemper WinUSB interface enable returned %#lx.\n",
++                            status);
++
++                    RtlFreeUnicodeString(&link);
++                }
++            }
++
+             ret = STATUS_SUCCESS;
+             break;
+         }
+-- 
+2.55.0
+

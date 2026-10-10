@@ -1,0 +1,6 @@
+# Local build outputs and logs
+/winusb-kemper.dll
+/wineusb-kemper.sys
+/wineusb-kemper.so
+/rig-manager-log-*/
+/rigmanager-winusb-real.log

@@ -1,0 +1,66 @@
+# Wine WinUSB support for Kemper Rig Manager
+
+This repository holds an experimental Wine patch series for the USB control
+interface used by Kemper Rig Manager 4.2.12.1. It targets the CachyOS Wine
+commit `b5f2dc7b5906ef864f83df8fef94c9f539eaad2d` used by Proton-CachyOS.
+
+The patches are ordered:
+
+1. Register the standard physical USB device interface in `wineusb.sys`.
+2. Implement `WinUsb_Initialize`, `WinUsb_QueryDeviceInformation` for
+   `DEVICE_SPEED`, and `WinUsb_Free`. A private IOCTL validates the opened PDO;
+   speed comes from `libusb_get_device_speed()`.
+3. Register Rig Manager's expected device interface GUID for the Kemper
+   `133e:0004` control interface. This is a **local compatibility workaround**;
+   it is separate so the first two patches can be developed for an upstream
+   Wine submission without a vendor ID check.
+
+The existing `SETUPAPX.dll` shim and patched `connectivity.dll` are not in this
+repository. Rig Manager currently needs those preexisting local changes.
+
+## Apply and build
+
+From a clean checkout of the Wine base commit:
+
+```sh
+git am /path/to/wine-rigm/patches/*.patch
+```
+
+Using the configured Wine build tree from this project:
+
+```sh
+make -C /tmp/wine64 -j"$(nproc)" \
+  dlls/wineusb.sys/x86_64-windows/wineusb.sys \
+  dlls/wineusb.sys/wineusb.so \
+  dlls/winusb/x86_64-windows/winusb.dll
+
+cp /tmp/wine64/dlls/wineusb.sys/x86_64-windows/wineusb.sys wineusb-kemper.sys
+cp /tmp/wine64/dlls/wineusb.sys/wineusb.so wineusb-kemper.so
+cp /tmp/wine64/dlls/winusb/x86_64-windows/winusb.dll winusb-kemper.dll
+```
+
+All three binaries must be installed together because the USB speed field
+crosses the Wine Unix library boundary. Build artifacts are intentionally not
+tracked by Git.
+
+## Run on the host
+
+Place the three binaries beside `run-rig-manager.sh`. The launcher defaults to
+`~/.steam/root/compatibilitytools.d/Proton-CachyOS RigManager` and to
+`C:\Program Files\Kemper Amps\Rig Manager\Rig Manager.exe`. Point it at Rig
+Manager's existing Proton compatdata directory:
+
+```sh
+STEAM_COMPAT_DATA_PATH=/path/to/compatdata ./run-rig-manager.sh
+```
+
+It backs up original modules once as `*.rigm-original`, replaces the Proton
+modules and prefix copies, restarts Wine for that prefix, and captures relay,
+WinUSB, wineusb, and exception traces in `~/rigmanager-winusb-real.log`. Pass
+`--help` for path overrides.
+
+The first two API implementations compile and the patch series applies
+cleanly. A physical Rig Manager run is still needed to confirm that
+`WinUsb_Initialize` succeeds and that `DEVICE_SPEED` reports `0x03` for the
+currently observed high-speed Kemper connection. The next WinUSB call has not
+been investigated.
