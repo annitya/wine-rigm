@@ -61,10 +61,11 @@ STEAM_COMPAT_DATA_PATH=/path/to/compatdata ./run-rig-manager.sh
 
 It stops Wine for that prefix, backs up original modules once as
 `*.rigm-original`, replaces the Proton modules and prefix copies, then runs
-Rig Manager. In the directory from which you start the script, it writes
-`rigmanager-winusb-real.log` for launcher output and
-`steam-<SteamGameId>.log` for Proton's Wine trace. DXVK logs also use that
-directory. Pass `--help` for path overrides.
+Rig Manager. Each run creates a unique directory under `rig-manager-logs/` in
+the directory where you start the script. That directory contains
+`rigmanager-winusb-real.log` for launcher output,
+`steam-<SteamGameId>.log` for Proton's Wine trace, and DXVK logs. Earlier run
+directories remain available. Pass `--help` for path overrides.
 
 Physical Rig Manager runs confirmed that `WinUsb_Initialize` succeeds,
 `DEVICE_SPEED` reports `0x03`, and three synchronous control transfers return

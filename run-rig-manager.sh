@@ -14,9 +14,11 @@ EXE_PATH       Optional Linux path; defaults to the Kemper Amps installation.
 
 Restarts Wine in this prefix, updates all three USB modules, and starts Rig Manager.
 Original files are backed up once as *.rigm-original.
-Logs are written to the directory from which this script is started:
+Each run keeps its logs in a new rig-manager-logs/ directory beneath the
+directory from which this script is started:
   rigmanager-winusb-real.log  Script output and Proton launcher output
   steam-<SteamGameId>.log    Wine trace from Proton
+  <Rig Manager>_*.log        DXVK logs
 Logging includes relay, winusb, wineusb, and exceptions; Xalia is disabled.
 The existing SETUPAPX shim and patched connectivity.dll must already be installed.
 EOF
@@ -30,8 +32,11 @@ if [[ ${1:-} == --help || ${1:-} == -h ]]; then
 fi
 
 start_dir=$(pwd -P)
-log_file="$start_dir/rigmanager-winusb-real.log"
-proton_log="$start_dir/steam-${SteamGameId:-0}.log"
+log_root="$start_dir/rig-manager-logs"
+mkdir -p -- "$log_root"
+run_dir=$(mktemp -d -- "$log_root/$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")
+log_file="$run_dir/rigmanager-winusb-real.log"
+proton_log="$run_dir/steam-${SteamGameId:-0}.log"
 
 main() {
 if (( $# > 3 )); then
@@ -122,13 +127,14 @@ export STEAM_COMPAT_CLIENT_INSTALL_PATH="$steam_dir"
 export SteamGameId=${SteamGameId:-0}
 export SteamAppId=${SteamAppId:-0}
 export PROTON_LOG=1
-export PROTON_LOG_DIR="$start_dir"
-export DXVK_LOG_PATH="$start_dir"
+export PROTON_LOG_DIR="$run_dir"
+export DXVK_LOG_PATH="$run_dir"
 export PROTON_USE_XALIA=0
 export WINEDEBUG=${RIGM_WINEDEBUG:--all,+timestamp,+pid,+tid,+seh,+relay,+winusb,+wineusb}
 export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:+$WINEDLLOVERRIDES;}winusb=b"
 
-printf 'Starting %s\nLauncher log: %s\nWine trace: %s\n' "$launch_exe" "$log_file" "$proton_log"
+printf 'Starting %s\nRun logs: %s\nLauncher log: %s\nWine trace: %s\n' \
+    "$launch_exe" "$run_dir" "$log_file" "$proton_log"
 cd -- "$(dirname -- "$exe")"
 "$proton_dir/proton" run "$launch_exe"
 }
