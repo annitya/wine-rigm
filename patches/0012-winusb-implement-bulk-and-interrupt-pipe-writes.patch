@@ -1,0 +1,351 @@
+From 73f291513bfbd862c8b69b87084f968eb769367f Mon Sep 17 00:00:00 2001
+From: annitya <annitya@users.noreply.github.com>
+Date: Sat, 10 Oct 2026 19:32:11 +0000
+Subject: [PATCH] winusb: implement bulk and interrupt pipe writes
+
+---
+ dlls/wineusb.sys/unixlib.c | 44 +++++++++++++++++++++++++++-----------
+ dlls/wineusb.sys/unixlib.h |  3 ++-
+ dlls/wineusb.sys/wineusb.c | 32 +++++++++++++++------------
+ dlls/winusb/main.c         | 39 +++++++++++++++++++++++----------
+ dlls/winusb/winusb.spec    |  2 +-
+ include/wine/wineusb.h     |  3 ++-
+ include/winusb.h           |  1 +
+ 7 files changed, 83 insertions(+), 41 deletions(-)
+
+diff --git a/dlls/wineusb.sys/unixlib.c b/dlls/wineusb.sys/unixlib.c
+index 41644a68e3c..3b064350128 100644
+--- a/dlls/wineusb.sys/unixlib.c
++++ b/dlls/wineusb.sys/unixlib.c
+@@ -809,7 +809,7 @@ static NTSTATUS usb_reset_pipe(void *args)
+     return STATUS_SUCCESS;
+ }
+ 
+-static void LIBUSB_CALL read_pipe_cb(struct libusb_transfer *transfer)
++static void LIBUSB_CALL pipe_transfer_cb(struct libusb_transfer *transfer)
+ {
+     struct usb_event event = {0};
+     IRP *irp = transfer->user_data;
+@@ -818,27 +818,31 @@ static void LIBUSB_CALL read_pipe_cb(struct libusb_transfer *transfer)
+     if (transfer->status == LIBUSB_TRANSFER_COMPLETED)
+         irp->IoStatus.Information = transfer->actual_length;
+ 
+-    TRACE("Read pipe IRP %p completed, status %#x, length %lu.\n",
++    TRACE("%s pipe IRP %p completed, status %#x, length %lu.\n",
++            transfer->endpoint & LIBUSB_ENDPOINT_IN ? "Read" : "Write",
+             irp, transfer->status, (unsigned long)irp->IoStatus.Information);
+     event.type = USB_EVENT_TRANSFER_COMPLETE;
+     event.u.completed_irp = irp;
+     queue_event(&event);
+ }
+ 
+-static NTSTATUS usb_read_pipe(void *args)
++static NTSTATUS usb_submit_pipe(void *args, bool write)
+ {
+-    const struct usb_read_pipe_params *params = args;
++    static unsigned char zero_length_buffer;
++    const struct usb_pipe_transfer_params *params = args;
+     struct unix_device *physical = params->device->parent ? params->device->parent : params->device;
+     struct libusb_config_descriptor *config;
+     const struct libusb_interface *interface;
+     const struct libusb_interface_descriptor *altsetting;
+     struct libusb_transfer *transfer;
+     unsigned int i, j, k;
++    unsigned char *buffer;
+     int type = -1, ret;
+ 
+     if (params->interface_index < 0 ||
+             (unsigned int)params->interface_index >= ARRAY_SIZE(physical->claimed_interfaces) ||
+-            !(params->endpoint & LIBUSB_ENDPOINT_IN) || params->endpoint == LIBUSB_ENDPOINT_IN ||
++            ((params->endpoint & LIBUSB_ENDPOINT_IN) != 0) == write ||
++            !(params->endpoint & 0x7f) ||
+             params->length > INT_MAX)
+         return STATUS_INVALID_PARAMETER;
+ 
+@@ -860,7 +864,7 @@ static NTSTATUS usb_read_pipe(void *args)
+     if (type == -1) return STATUS_NO_MORE_ENTRIES;
+     if (type != LIBUSB_TRANSFER_TYPE_BULK && type != LIBUSB_TRANSFER_TYPE_INTERRUPT)
+         return STATUS_NOT_SUPPORTED;
+-    if (!params->length) return STATUS_SUCCESS;
++    if (!params->length && !write) return STATUS_SUCCESS;
+ 
+     if (params->claim)
+     {
+@@ -873,8 +877,8 @@ static NTSTATUS usb_read_pipe(void *args)
+             ret = libusb_claim_interface(physical->handle, params->interface_index);
+             if (ret < 0)
+             {
+-                WARN("Failed to claim interface %d for pipe read: %s.\n",
+-                        params->interface_index, libusb_strerror(ret));
++                WARN("Failed to claim interface %d for pipe %s: %s.\n",
++                        params->interface_index, write ? "write" : "read", libusb_strerror(ret));
+                 return status_from_libusb_error(ret);
+             }
+         }
+@@ -886,15 +890,17 @@ static NTSTATUS usb_read_pipe(void *args)
+         ret = LIBUSB_ERROR_NO_MEM;
+         goto failed;
+     }
++    buffer = params->length ? params->transfer_buffer : &zero_length_buffer;
+     if (type == LIBUSB_TRANSFER_TYPE_BULK)
+         libusb_fill_bulk_transfer(transfer, physical->handle, params->endpoint,
+-                params->transfer_buffer, params->length, read_pipe_cb, params->irp, 0);
++                buffer, params->length, pipe_transfer_cb, params->irp, 0);
+     else
+         libusb_fill_interrupt_transfer(transfer, physical->handle, params->endpoint,
+-                params->transfer_buffer, params->length, read_pipe_cb, params->irp, 0);
++                buffer, params->length, pipe_transfer_cb, params->irp, 0);
+ 
+-    TRACE("Submitting read pipe IRP %p, interface %d, endpoint %#x, length %u.\n",
+-            params->irp, params->interface_index, params->endpoint, params->length);
++    TRACE("Submitting %s pipe IRP %p, interface %d, endpoint %#x, length %u.\n",
++            write ? "write" : "read", params->irp, params->interface_index,
++            params->endpoint, params->length);
+     ret = libusb_submit_transfer(transfer);
+     if (ret < 0)
+     {
+@@ -906,12 +912,23 @@ static NTSTATUS usb_read_pipe(void *args)
+     return STATUS_PENDING;
+ 
+ failed:
+-    WARN("Failed to submit read pipe transfer: %s.\n", libusb_strerror(ret));
++    WARN("Failed to submit %s pipe transfer: %s.\n", write ? "write" : "read",
++            libusb_strerror(ret));
+     if (params->claim && !--physical->claimed_interfaces[params->interface_index])
+         libusb_release_interface(physical->handle, params->interface_index);
+     return status_from_libusb_error(ret);
+ }
+ 
++static NTSTATUS usb_read_pipe(void *args)
++{
++    return usb_submit_pipe(args, false);
++}
++
++static NTSTATUS usb_write_pipe(void *args)
++{
++    return usb_submit_pipe(args, true);
++}
++
+ static NTSTATUS usb_free_transfer(void *args)
+ {
+     const struct usb_free_transfer_params *params = args;
+@@ -1204,4 +1221,5 @@ const unixlib_entry_t __wine_unix_call_funcs[] =
+     X(usb_reset_pipe),
+     X(usb_read_pipe),
+     X(usb_free_transfer),
++    X(usb_write_pipe),
+ };
+diff --git a/dlls/wineusb.sys/unixlib.h b/dlls/wineusb.sys/unixlib.h
+index 894f88c5287..fd330140ae3 100644
+--- a/dlls/wineusb.sys/unixlib.h
++++ b/dlls/wineusb.sys/unixlib.h
+@@ -124,7 +124,7 @@ struct usb_reset_pipe_params
+     UINT8 claim;
+ };
+ 
+-struct usb_read_pipe_params
++struct usb_pipe_transfer_params
+ {
+     struct unix_device *device;
+     IRP *irp;
+@@ -162,6 +162,7 @@ enum unix_funcs
+     unix_usb_reset_pipe,
+     unix_usb_read_pipe,
+     unix_usb_free_transfer,
++    unix_usb_write_pipe,
+ };
+ 
+ #endif
+diff --git a/dlls/wineusb.sys/wineusb.c b/dlls/wineusb.sys/wineusb.c
+index 1a0c6184776..cdeaf55b57b 100644
+--- a/dlls/wineusb.sys/wineusb.c
++++ b/dlls/wineusb.sys/wineusb.c
+@@ -203,7 +203,7 @@ static void complete_irp(IRP *irp)
+     RemoveEntryList(&irp->Tail.Overlay.ListEntry);
+     LeaveCriticalSection(&wineusb_cs);
+ 
+-    if (code == IOCTL_WINEUSB_READ_PIPE)
++    if (code == IOCTL_WINEUSB_READ_PIPE || code == IOCTL_WINEUSB_WRITE_PIPE)
+     {
+         free_params.transfer = irp->Tail.Overlay.DriverContext[0];
+         WINE_UNIX_CALL(unix_usb_free_transfer, &free_params);
+@@ -766,11 +766,11 @@ static NTSTATUS WINAPI driver_ioctl(DEVICE_OBJECT *device_obj, IRP *irp)
+     struct usb_set_altsetting_params set_params;
+     struct usb_release_interface_params release_params;
+     struct usb_reset_pipe_params reset_params;
+-    struct usb_read_pipe_params read_params;
++    struct usb_pipe_transfer_params pipe_params;
+     struct wineusb_interface_descriptor_request *descriptor_request;
+     struct wineusb_set_altsetting_request *set_request;
+     struct wineusb_reset_pipe_request *reset_request;
+-    struct wineusb_read_pipe_request *read_request;
++    struct wineusb_pipe_transfer_request *pipe_request;
+     USB_INTERFACE_DESCRIPTOR *descriptor;
+     INT16 *associated_interface;
+     INT16 interface_index;
+@@ -818,9 +818,10 @@ static NTSTATUS WINAPI driver_ioctl(DEVICE_OBJECT *device_obj, IRP *irp)
+             LeaveCriticalSection(&wineusb_cs);
+         }
+     }
+-    else if (stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_WINEUSB_READ_PIPE)
++    else if (stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_WINEUSB_READ_PIPE ||
++            stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_WINEUSB_WRITE_PIPE)
+     {
+-        if (stack->Parameters.DeviceIoControl.InputBufferLength < sizeof(*read_request))
++        if (stack->Parameters.DeviceIoControl.InputBufferLength < sizeof(*pipe_request))
+             status = STATUS_INVALID_PARAMETER;
+         else if (stack->Parameters.DeviceIoControl.OutputBufferLength &&
+                 !(buffer = MmGetSystemAddressForMdlSafe(irp->MdlAddress, NormalPagePriority)))
+@@ -828,14 +829,14 @@ static NTSTATUS WINAPI driver_ioctl(DEVICE_OBJECT *device_obj, IRP *irp)
+         else
+         {
+             device = device_obj->DeviceExtension;
+-            read_request = irp->AssociatedIrp.SystemBuffer;
+-            read_params.device = device->unix_device;
+-            read_params.irp = irp;
+-            read_params.transfer_buffer = buffer;
+-            read_params.interface_index = read_request->interface_index;
+-            read_params.endpoint = read_request->endpoint;
+-            read_params.claim = read_request->claim;
+-            read_params.length = stack->Parameters.DeviceIoControl.OutputBufferLength;
++            pipe_request = irp->AssociatedIrp.SystemBuffer;
++            pipe_params.device = device->unix_device;
++            pipe_params.irp = irp;
++            pipe_params.transfer_buffer = buffer;
++            pipe_params.interface_index = pipe_request->interface_index;
++            pipe_params.endpoint = pipe_request->endpoint;
++            pipe_params.claim = pipe_request->claim;
++            pipe_params.length = stack->Parameters.DeviceIoControl.OutputBufferLength;
+ 
+             EnterCriticalSection(&wineusb_cs);
+             if (device->removed)
+@@ -844,7 +845,10 @@ static NTSTATUS WINAPI driver_ioctl(DEVICE_OBJECT *device_obj, IRP *irp)
+                 status = STATUS_INVALID_DEVICE_REQUEST;
+             else
+             {
+-                status = WINE_UNIX_CALL(unix_usb_read_pipe, &read_params);
++                if (stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_WINEUSB_WRITE_PIPE)
++                    status = WINE_UNIX_CALL(unix_usb_write_pipe, &pipe_params);
++                else
++                    status = WINE_UNIX_CALL(unix_usb_read_pipe, &pipe_params);
+                 if (status == STATUS_PENDING)
+                 {
+                     IoMarkIrpPending(irp);
+diff --git a/dlls/winusb/main.c b/dlls/winusb/main.c
+index 9aca786262a..773dface127 100644
+--- a/dlls/winusb/main.c
++++ b/dlls/winusb/main.c
+@@ -447,21 +447,19 @@ BOOL WINAPI WinUsb_ResetPipe(WINUSB_INTERFACE_HANDLE handle, UCHAR pipe_id)
+     return ret;
+ }
+ 
+-/***********************************************************************
+- *           WinUsb_ReadPipe (winusb.@)
+- */
+-BOOL WINAPI WinUsb_ReadPipe(WINUSB_INTERFACE_HANDLE handle, UCHAR pipe_id, PUCHAR buffer,
+-        ULONG buffer_length, PULONG length_transferred, LPOVERLAPPED overlapped)
++static BOOL transfer_pipe(WINUSB_INTERFACE_HANDLE handle, UCHAR pipe_id, PUCHAR buffer,
++        ULONG buffer_length, PULONG length_transferred, LPOVERLAPPED overlapped, BOOL write)
+ {
+-    struct wineusb_read_pipe_request request = {0};
++    struct wineusb_pipe_transfer_request request = {0};
+     struct winusb_interface *interface;
+     OVERLAPPED sync_overlapped = {0};
+     HANDLE device = NULL;
+     DWORD transferred = 0, error = ERROR_INVALID_HANDLE;
+     BOOL ret = FALSE;
+ 
+-    TRACE("handle %p, pipe %#x, buffer %p, length %lu, transferred %p, overlapped %p.\n",
+-            handle, pipe_id, buffer, buffer_length, length_transferred, overlapped);
++    TRACE("%s handle %p, pipe %#x, buffer %p, length %lu, transferred %p, overlapped %p.\n",
++            write ? "write" : "read", handle, pipe_id, buffer, buffer_length,
++            length_transferred, overlapped);
+ 
+     if ((buffer_length && !buffer) || (!overlapped && !length_transferred))
+     {
+@@ -489,10 +487,11 @@ BOOL WINAPI WinUsb_ReadPipe(WINUSB_INTERFACE_HANDLE handle, UCHAR pipe_id, PUCHA
+                 error = GetLastError();
+             else
+             {
+-                ret = DeviceIoControl(device, IOCTL_WINEUSB_READ_PIPE, &request, sizeof(request),
+-                        buffer, buffer_length, &transferred, overlapped);
++                ret = DeviceIoControl(device, write ? IOCTL_WINEUSB_WRITE_PIPE : IOCTL_WINEUSB_READ_PIPE,
++                        &request, sizeof(request), buffer, buffer_length, &transferred, overlapped);
+                 error = ret ? ERROR_SUCCESS : GetLastError();
+-                if (buffer_length && (ret || error == ERROR_IO_PENDING)) interface->claimed = TRUE;
++                if ((write || buffer_length) && (ret || error == ERROR_IO_PENDING))
++                    interface->claimed = TRUE;
+             }
+             break;
+         }
+@@ -512,6 +511,24 @@ BOOL WINAPI WinUsb_ReadPipe(WINUSB_INTERFACE_HANDLE handle, UCHAR pipe_id, PUCHA
+     return ret;
+ }
+ 
++/***********************************************************************
++ *           WinUsb_ReadPipe (winusb.@)
++ */
++BOOL WINAPI WinUsb_ReadPipe(WINUSB_INTERFACE_HANDLE handle, UCHAR pipe_id, PUCHAR buffer,
++        ULONG buffer_length, PULONG length_transferred, LPOVERLAPPED overlapped)
++{
++    return transfer_pipe(handle, pipe_id, buffer, buffer_length, length_transferred, overlapped, FALSE);
++}
++
++/***********************************************************************
++ *           WinUsb_WritePipe (winusb.@)
++ */
++BOOL WINAPI WinUsb_WritePipe(WINUSB_INTERFACE_HANDLE handle, UCHAR pipe_id, PUCHAR buffer,
++        ULONG buffer_length, PULONG length_transferred, LPOVERLAPPED overlapped)
++{
++    return transfer_pipe(handle, pipe_id, buffer, buffer_length, length_transferred, overlapped, TRUE);
++}
++
+ /***********************************************************************
+  *           WinUsb_GetCurrentAlternateSetting (winusb.@)
+  */
+diff --git a/dlls/winusb/winusb.spec b/dlls/winusb/winusb.spec
+index d0da2a282bf..15c9cf2d0b5 100644
+--- a/dlls/winusb/winusb.spec
++++ b/dlls/winusb/winusb.spec
+@@ -19,4 +19,4 @@
+ @ stdcall WinUsb_SetCurrentAlternateSetting(ptr long)
+ @ stub WinUsb_SetPipePolicy
+ @ stub WinUsb_SetPowerPolicy
+-@ stub WinUsb_WritePipe
++@ stdcall WinUsb_WritePipe(ptr long ptr long ptr ptr)
+diff --git a/include/wine/wineusb.h b/include/wine/wineusb.h
+index b3cd14f2545..77f98c86cfb 100644
+--- a/include/wine/wineusb.h
++++ b/include/wine/wineusb.h
+@@ -23,6 +23,7 @@
+ #define IOCTL_WINEUSB_RELEASE_INTERFACE CTL_CODE(FILE_DEVICE_USB, 0x806, METHOD_BUFFERED, FILE_ANY_ACCESS)
+ #define IOCTL_WINEUSB_RESET_PIPE CTL_CODE(FILE_DEVICE_USB, 0x807, METHOD_BUFFERED, FILE_ANY_ACCESS)
+ #define IOCTL_WINEUSB_READ_PIPE CTL_CODE(FILE_DEVICE_USB, 0x808, METHOD_OUT_DIRECT, FILE_ANY_ACCESS)
++#define IOCTL_WINEUSB_WRITE_PIPE CTL_CODE(FILE_DEVICE_USB, 0x809, METHOD_IN_DIRECT, FILE_ANY_ACCESS)
+ #define WINEUSB_DEVICE_INFO_MAGIC 0x42535557 /* "WUSB" */
+ 
+ struct wineusb_device_info
+@@ -63,7 +64,7 @@ struct wineusb_reset_pipe_request
+     UINT8 claim;
+ };
+ 
+-struct wineusb_read_pipe_request
++struct wineusb_pipe_transfer_request
+ {
+     INT16 interface_index;
+     UINT8 endpoint;
+diff --git a/include/winusb.h b/include/winusb.h
+index 64b2aa99393..a90e3fe301d 100644
+--- a/include/winusb.h
++++ b/include/winusb.h
+@@ -48,6 +48,7 @@ BOOL WINAPI WinUsb_QueryInterfaceSettings(WINUSB_INTERFACE_HANDLE, UCHAR, PUSB_I
+ BOOL WINAPI WinUsb_ReadPipe(WINUSB_INTERFACE_HANDLE, UCHAR, PUCHAR, ULONG, PULONG, LPOVERLAPPED);
+ BOOL WINAPI WinUsb_ResetPipe(WINUSB_INTERFACE_HANDLE, UCHAR);
+ BOOL WINAPI WinUsb_SetCurrentAlternateSetting(WINUSB_INTERFACE_HANDLE, UCHAR);
++BOOL WINAPI WinUsb_WritePipe(WINUSB_INTERFACE_HANDLE, UCHAR, PUCHAR, ULONG, PULONG, LPOVERLAPPED);
+ 
+ #ifdef __cplusplus
+ }
+-- 
+2.55.0
+

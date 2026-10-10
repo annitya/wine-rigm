@@ -39,6 +39,9 @@ The patches are ordered:
 11. Implement `WinUsb_ReadPipe` for bulk and interrupt IN endpoints, including
     synchronous and overlapped reads. Pending transfers retain their buffers
     until the driver completes the request. Reads do not detach host drivers.
+12. Implement `WinUsb_WritePipe` for bulk and interrupt OUT endpoints with the
+    same synchronous and overlapped transfer handling. Zero-length writes are
+    submitted to the device. Writes do not detach host drivers.
 
 The existing `SETUPAPX.dll` shim and patched `connectivity.dll` are not in this
 repository. Rig Manager currently needs those preexisting local changes.
@@ -104,5 +107,8 @@ as a USB Audio Control interface. Rig Manager continues and reaches
 `WinUsb_ResetPipe`, which was the next stub. Patch 10 successfully resets
 endpoint `0x82` on control interface 0. Rig Manager immediately calls
 `WinUsb_ReadPipe`, which aborted as a stub; it later calls the still unimplemented
-`WinUsb_AbortPipe`. Patch 11 implements reads and needs a run with the Kemper
-attached to confirm the request parameters, transfer result, and next call.
+`WinUsb_AbortPipe`. Patch 11 submits ten overlapped 512-byte reads from
+endpoint `0x82`. They remain pending while Rig Manager resets endpoint `0x02`
+and calls `WinUsb_WritePipe`, which was still a stub and caused an unhandled
+exception. Patch 12 implements writes and needs a run with the Kemper attached
+to verify the first write and read completions.
