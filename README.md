@@ -27,6 +27,11 @@ The patches are ordered:
 8. Read the current alternate setting from Linux sysfs when available. For an
    interface with just one alternate setting, use its descriptor if sysfs is
    unavailable. The USB `GET_INTERFACE` request remains a fallback.
+9. Implement `WinUsb_SetCurrentAlternateSetting`. Requests for the active
+   setting return immediately. Changing settings claims the interface, uses
+   libusb to switch it, and releases the claim when the WinUSB handle is freed.
+   On Linux, libusb can detach and later reattach a host driver for that
+   interface when a change is necessary.
 
 The existing `SETUPAPX.dll` shim and patched `connectivity.dll` are not in this
 repository. Rig Manager currently needs those preexisting local changes.
@@ -84,5 +89,8 @@ setting 0, returning interface 0 with four endpoints.
 alternate setting 0. `WinUsb_GetAssociatedInterface(0)` resolves interface 1,
 and `WinUsb_QueryInterfaceSettings` returns its descriptor. A `GET_INTERFACE`
 request for interface 1 fails during libusb submission with an I/O error.
-Patch 8 can read its current setting without submitting a request to the
-device; it needs a new run with the Kemper attached to verify this path.
+Patch 8 reads the current setting from sysfs for interfaces 0 through 5.
+Rig Manager then retrieves four string descriptors and calls
+`WinUsb_SetCurrentAlternateSetting`, which aborted as a stub. Patch 9 builds,
+but needs a new run with the Kemper attached to verify the requested setting
+and identify the next call.
