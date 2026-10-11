@@ -100,6 +100,9 @@ The second script clones the fresh prefix, installs .NET 4.0 and 4.8 from
 verified official installers, then launches Rig Manager. The .NET 4.8 offline
 installer must already be in Winetricks' cache, or be passed as its second
 argument. These are diagnostic steps, not an out-of-box dependency installer.
+`test-fresh-rig-manager.sh --reuse COMPATDATA_DIR` runs an existing installation,
+including one updated in the app, and records the executable and DLL hashes.
+The fixed 4.2.12 DLL hashes are enforced only for a new MSI installation.
 Each run saves logs under `rig-manager-logs/` in the directory from which the
 script was started. See [current-status.md](current-status.md) for the latest
 verified result and remaining work.

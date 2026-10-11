@@ -23,6 +23,9 @@ avoid patched app DLLs, private shims, and copied test modules.
   and `rig-manager-logs/rerun-20261011T185615Z-WmymVeFr/`.
 - This result strongly implicates Wine Mono or its interaction with another
   runtime dependency, but does not isolate a particular Mono defect.
+- The user reports that Rig Manager's in-app updater completed installation in
+  the existing 192 DPI prefix. The updated application has not yet been
+  relaunched or verified.
 
 ## Remaining work
 

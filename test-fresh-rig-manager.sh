@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install and run the original Rig Manager in a new prefix using the complete Proton build.
+# Install Rig Manager in a fresh prefix or run an existing installation with the complete Proton build.
 set -euo pipefail
 
 die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
@@ -97,16 +97,18 @@ exe="$app_dir/Rig Manager.exe"
 for dll in connectivity.dll KemperControlLibrary.dll; do
     [[ -f "$app_dir/$dll" ]] || die "Installer did not create $app_dir/$dll"
 done
-sha256sum -- "$app_dir/connectivity.dll" "$app_dir/KemperControlLibrary.dll" |
+sha256sum -- "$exe" "$app_dir/connectivity.dll" "$app_dir/KemperControlLibrary.dll" |
     tee "$run_dir/installed-app-hashes.txt"
-connectivity_hash=$(sha256sum -- "$app_dir/connectivity.dll")
-editor_hash=$(sha256sum -- "$app_dir/KemperControlLibrary.dll")
-[[ ${connectivity_hash%% *} == 3e1c9bb31a5e33abccdeb611202f6cbbe7b5a41b332c6e1dc10793e65a1e2ddf ]] ||
-    die "Installed connectivity.dll differs from the tested original"
-[[ ${editor_hash%% *} == a475e8eb2811a9578bbf6ce9c96cb2792a55f24d1593077a6cdb13c10a5f6c37 ]] ||
-    die "Installed KemperControlLibrary.dll differs from the tested original"
+if (( ! reuse )); then
+    connectivity_hash=$(sha256sum -- "$app_dir/connectivity.dll")
+    editor_hash=$(sha256sum -- "$app_dir/KemperControlLibrary.dll")
+    [[ ${connectivity_hash%% *} == 3e1c9bb31a5e33abccdeb611202f6cbbe7b5a41b332c6e1dc10793e65a1e2ddf ]] ||
+        die "Freshly installed connectivity.dll differs from the tested 4.2.12 original"
+    [[ ${editor_hash%% *} == a475e8eb2811a9578bbf6ce9c96cb2792a55f24d1593077a6cdb13c10a5f6c37 ]] ||
+        die "Freshly installed KemperControlLibrary.dll differs from the tested 4.2.12 original"
+fi
 
-printf 'Launching original Rig Manager from %s\n' "$exe"
+printf 'Launching installed Rig Manager from %s\n' "$exe"
 export PROTON_LOG_DIR="$run_dir/app"
 export DXVK_LOG_PATH="$run_dir/app"
 export WINEDEBUG=${RIGM_WINEDEBUG:--all,+timestamp,+pid,+tid,+seh,+winusb,+wineusb,+mscoree}
