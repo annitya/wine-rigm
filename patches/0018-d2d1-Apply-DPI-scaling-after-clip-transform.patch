@@ -1,0 +1,47 @@
+From ea179bcc729bfe7f9bb5c89d5a6cc60260ffeea1 Mon Sep 17 00:00:00 2001
+From: annitya <annitya@users.noreply.github.com>
+Date: Sun, 11 Oct 2026 19:00:33 +0000
+Subject: [PATCH 18/18] d2d1: Apply DPI scaling after clip transform
+
+---
+ dlls/d2d1/device.c | 17 +++++++++++++----
+ 1 file changed, 13 insertions(+), 4 deletions(-)
+
+diff --git a/dlls/d2d1/device.c b/dlls/d2d1/device.c
+index f72f468808f..65d990d5c95 100644
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -1944,17 +1944,26 @@ static void STDMETHODCALLTYPE d2d_device_context_PushAxisAlignedClip(ID2D1Device
+ 
+     x_scale = context->desc.dpiX / 96.0f;
+     y_scale = context->desc.dpiY / 96.0f;
++    /* The drawing transform operates in DIPs; convert its result to pixels. */
+     d2d_point_transform(&point, &context->drawing_state.transform,
+-            clip_rect->left * x_scale, clip_rect->top * y_scale);
++            clip_rect->left, clip_rect->top);
++    point.x *= x_scale;
++    point.y *= y_scale;
+     d2d_rect_set(&transformed_rect, point.x, point.y, point.x, point.y);
+     d2d_point_transform(&point, &context->drawing_state.transform,
+-            clip_rect->left * x_scale, clip_rect->bottom * y_scale);
++            clip_rect->left, clip_rect->bottom);
++    point.x *= x_scale;
++    point.y *= y_scale;
+     d2d_rect_expand(&transformed_rect, &point);
+     d2d_point_transform(&point, &context->drawing_state.transform,
+-            clip_rect->right * x_scale, clip_rect->top * y_scale);
++            clip_rect->right, clip_rect->top);
++    point.x *= x_scale;
++    point.y *= y_scale;
+     d2d_rect_expand(&transformed_rect, &point);
+     d2d_point_transform(&point, &context->drawing_state.transform,
+-            clip_rect->right * x_scale, clip_rect->bottom * y_scale);
++            clip_rect->right, clip_rect->bottom);
++    point.x *= x_scale;
++    point.y *= y_scale;
+     d2d_rect_expand(&transformed_rect, &point);
+ 
+     if (!d2d_clip_stack_push(&context->clip_stack, &transformed_rect))
+-- 
+2.55.0
+

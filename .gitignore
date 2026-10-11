@@ -4,4 +4,5 @@
 /wineusb-kemper.so
 /rig-manager-log-*/
 /rig-manager-logs/
+/build/
 /*.log

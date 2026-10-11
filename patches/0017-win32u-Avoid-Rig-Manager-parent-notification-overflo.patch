@@ -1,0 +1,52 @@
+From 406d77e06b29612ed27825765c45c004ec12f3b3 Mon Sep 17 00:00:00 2001
+From: annitya <annitya@users.noreply.github.com>
+Date: Sun, 11 Oct 2026 19:00:33 +0000
+Subject: [PATCH 17/18] win32u: Avoid Rig Manager parent notification overflow
+
+---
+ dlls/win32u/window.c | 29 +++++++++++++++++++++++++++--
+ 1 file changed, 27 insertions(+), 2 deletions(-)
+
+diff --git a/dlls/win32u/window.c b/dlls/win32u/window.c
+index b2f9b744622..8902d252904 100644
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -4463,8 +4463,33 @@ static void send_parent_notify( HWND hwnd, UINT msg )
+     {
+         HWND parent = get_parent( hwnd );
+         if (parent && parent != get_desktop_window())
+-            send_message( parent, WM_PARENTNOTIFY,
+-                          MAKEWPARAM( msg, get_window_long( hwnd, GWLP_ID )), (LPARAM)hwnd );
++        {
++            ULONG_PTR id = get_window_long( hwnd, GWLP_ID );
++
++            /* Rig Manager's EditorParentControl converts the entire wParam to a
++             * signed int before checking the event. Its native editor uses a
++             * pointer as the child ID, which can overflow that conversion. */
++            if ((msg == WM_CREATE || msg == WM_DESTROY) && (LOWORD(id) & 0x8000))
++            {
++                const WCHAR *app = NtCurrentTeb()->Peb->ProcessParameters->ImagePathName.Buffer;
++                const WCHAR *slash = wcsrchr( app, '\\' );
++                WCHAR child_name[32], parent_name[80];
++                UNICODE_STRING child_class = { 0, sizeof(child_name), child_name };
++                UNICODE_STRING parent_class = { 0, sizeof(parent_name), parent_name };
++
++                if (slash) app = slash + 1;
++                if (!wcscmp( app, u"Rig Manager.exe" ) &&
++                    NtUserGetClassName( hwnd, FALSE, &child_class ) &&
++                    !wcscmp( child_name, u"Win32BaseWindowImpl" ) &&
++                    NtUserGetClassName( parent, FALSE, &parent_class ) &&
++                    !wcsncmp( parent_name, u"WindowsForms10.Window.8.app.", 28 ))
++                {
++                    FIXME( "Rig Manager: limiting WM_PARENTNOTIFY child ID %#lx to signed wParam range\n", (unsigned long)id );
++                    id &= ~0x8000;
++                }
++            }
++            send_message( parent, WM_PARENTNOTIFY, MAKEWPARAM( msg, id ), (LPARAM)hwnd );
++        }
+     }
+ }
+ 
+-- 
+2.55.0
+

@@ -1,0 +1,219 @@
+From a37c3df1b7a11fd4c38c08826539dedbc5549ae9 Mon Sep 17 00:00:00 2001
+From: annitya <annitya@users.noreply.github.com>
+Date: Sun, 11 Oct 2026 19:00:33 +0000
+Subject: [PATCH 16/18] setupapi: Implement per-thread SetupAPI log tokens
+
+---
+ dlls/setupapi/misc.c             | 43 +++++++++++++++++++++++++++++
+ dlls/setupapi/setupapi.spec      |  2 ++
+ dlls/setupapi/setupapi_private.h |  2 ++
+ dlls/setupapi/setupcab.c         |  2 ++
+ dlls/setupapi/tests/misc.c       | 47 ++++++++++++++++++++++++++++++++
+ include/setupapi.h               |  8 ++++++
+ 6 files changed, 104 insertions(+)
+
+diff --git a/dlls/setupapi/misc.c b/dlls/setupapi/misc.c
+index 9bd47e7efee..4552024082c 100644
+--- a/dlls/setupapi/misc.c
++++ b/dlls/setupapi/misc.c
+@@ -49,6 +49,49 @@ static CRITICAL_SECTION_DEBUG critsect_debug =
+     0, 0, { (DWORD_PTR)(__FILE__ ": setupapi_cs") }
+ };
+ static CRITICAL_SECTION setupapi_cs = { &critsect_debug, -1, 0, 0, 0, 0 };
++static DWORD log_token_slot = FLS_OUT_OF_INDEXES;
++
++static void CALLBACK free_log_token(void *token)
++{
++    free(token);
++}
++
++BOOL setupapi_init_log_tokens(void)
++{
++    return (log_token_slot = FlsAlloc(free_log_token)) != FLS_OUT_OF_INDEXES;
++}
++
++void setupapi_cleanup_log_tokens(void)
++{
++    if (log_token_slot != FLS_OUT_OF_INDEXES) FlsFree(log_token_slot);
++}
++
++/***********************************************************************
++ *              SetupGetThreadLogToken (SETUPAPI.@)
++ */
++SP_LOG_TOKEN WINAPI SetupGetThreadLogToken(void)
++{
++    SP_LOG_TOKEN *token = FlsGetValue(log_token_slot);
++
++    return token ? *token : LOGTOKEN_UNSPECIFIED;
++}
++
++/***********************************************************************
++ *              SetupSetThreadLogToken (SETUPAPI.@)
++ */
++void WINAPI SetupSetThreadLogToken(SP_LOG_TOKEN value)
++{
++    SP_LOG_TOKEN *token = FlsGetValue(log_token_slot);
++
++    if (token)
++    {
++        *token = value;
++        return;
++    }
++    if (!(token = malloc(sizeof(*token)))) return;
++    *token = value;
++    if (!FlsSetValue(log_token_slot, token)) free(token);
++}
+ 
+ /**************************************************************************
+  * MyFree [SETUPAPI.@]
+diff --git a/dlls/setupapi/setupapi.spec b/dlls/setupapi/setupapi.spec
+index bb0bdb3497d..79fef1ee58e 100644
+--- a/dlls/setupapi/setupapi.spec
++++ b/dlls/setupapi/setupapi.spec
+@@ -466,6 +466,7 @@
+ @ stdcall SetupGetStringFieldW(ptr long ptr long ptr)
+ @ stdcall SetupGetTargetPathA(ptr ptr str ptr long ptr)
+ @ stdcall SetupGetTargetPathW(ptr ptr wstr ptr long ptr)
++@ stdcall -ret64 SetupGetThreadLogToken()
+ @ stdcall SetupInitDefaultQueueCallback(long)
+ @ stdcall SetupInitDefaultQueueCallbackEx(long long long long ptr)
+ @ stdcall SetupInitializeFileLogA (str long)
+@@ -551,6 +552,7 @@
+ @ stdcall SetupSetFileQueueAlternatePlatformW(ptr ptr wstr)
+ @ stdcall SetupSetFileQueueFlags(long long long)
+ @ stdcall SetupSetNonInteractiveMode(long)
++@ stdcall SetupSetThreadLogToken(int64)
+ @ stub SetupSetPlatformPathOverrideA
+ @ stub SetupSetPlatformPathOverrideW
+ @ stdcall SetupSetSourceListA(long ptr long)
+diff --git a/dlls/setupapi/setupapi_private.h b/dlls/setupapi/setupapi_private.h
+index d9022729907..0728592ddd9 100644
+--- a/dlls/setupapi/setupapi_private.h
++++ b/dlls/setupapi/setupapi_private.h
+@@ -47,6 +47,8 @@
+ #define PNF_HEADER L"Wine PNF header\n"
+ 
+ extern HINSTANCE SETUPAPI_hInstance;
++extern BOOL setupapi_init_log_tokens(void);
++extern void setupapi_cleanup_log_tokens(void);
+ 
+ static inline char *strdupWtoA( const WCHAR *str )
+ {
+diff --git a/dlls/setupapi/setupcab.c b/dlls/setupapi/setupcab.c
+index cba244d97f2..98612ba8a93 100644
+--- a/dlls/setupapi/setupcab.c
++++ b/dlls/setupapi/setupcab.c
+@@ -447,10 +447,12 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved)
+         OsVersionInfo.dwOSVersionInfoSize = sizeof(OSVERSIONINFOW);
+         if (!GetVersionExW(&OsVersionInfo))
+             return FALSE;
++        if (!setupapi_init_log_tokens()) return FALSE;
+         SETUPAPI_hInstance = hinstDLL;
+         break;
+     case DLL_PROCESS_DETACH:
+         if (lpvReserved) break;
++        setupapi_cleanup_log_tokens();
+         SetupCloseLog();
+         break;
+     }
+diff --git a/dlls/setupapi/tests/misc.c b/dlls/setupapi/tests/misc.c
+index e82246bbad3..8fb0a1f699d 100644
+--- a/dlls/setupapi/tests/misc.c
++++ b/dlls/setupapi/tests/misc.c
+@@ -506,6 +506,52 @@ static void test_SetupLogError(void)
+     SetupCloseLog();
+ }
+ 
++static SP_LOG_TOKEN (WINAPI *pSetupGetThreadLogToken)(void);
++static void (WINAPI *pSetupSetThreadLogToken)(SP_LOG_TOKEN);
++
++static DWORD WINAPI log_token_thread(void *arg)
++{
++    SP_LOG_TOKEN *initial = arg;
++
++    *initial = pSetupGetThreadLogToken();
++    pSetupSetThreadLogToken(LOGTOKEN_SETUPAPI_DEVLOG);
++    return pSetupGetThreadLogToken() != LOGTOKEN_SETUPAPI_DEVLOG;
++}
++
++static void test_thread_log_token(void)
++{
++    HMODULE setupapi = GetModuleHandleA("setupapi.dll");
++    SP_LOG_TOKEN initial = ~0ULL;
++    DWORD result;
++    HANDLE thread;
++
++    pSetupGetThreadLogToken = (void *)GetProcAddress(setupapi, "SetupGetThreadLogToken");
++    pSetupSetThreadLogToken = (void *)GetProcAddress(setupapi, "SetupSetThreadLogToken");
++    if (!pSetupGetThreadLogToken || !pSetupSetThreadLogToken)
++    {
++        win_skip("SetupAPI thread log tokens are unavailable\n");
++        return;
++    }
++
++    pSetupSetThreadLogToken(LOGTOKEN_UNSPECIFIED);
++    ok(pSetupGetThreadLogToken() == LOGTOKEN_UNSPECIFIED, "Expected the unspecified token\n");
++    pSetupSetThreadLogToken(LOGTOKEN_SETUPAPI_APPLOG);
++    ok(pSetupGetThreadLogToken() == LOGTOKEN_SETUPAPI_APPLOG, "Expected the application log token\n");
++
++    thread = CreateThread(NULL, 0, log_token_thread, &initial, 0, NULL);
++    ok(!!thread, "CreateThread failed: %lu\n", GetLastError());
++    if (thread)
++    {
++        WaitForSingleObject(thread, INFINITE);
++        GetExitCodeThread(thread, &result);
++        ok(!result, "Worker did not retain its token\n");
++        ok(initial == LOGTOKEN_UNSPECIFIED, "Worker inherited token %#I64x\n", initial);
++        CloseHandle(thread);
++    }
++    ok(pSetupGetThreadLogToken() == LOGTOKEN_SETUPAPI_APPLOG, "Main thread token changed\n");
++    pSetupSetThreadLogToken(LOGTOKEN_UNSPECIFIED);
++}
++
+ static void test_CM_Get_Version(void)
+ {
+     WORD ret;
+@@ -615,6 +661,7 @@ START_TEST(misc)
+     test_SetupUninstallOEMInf();
+     test_defaultcallback();
+     test_SetupLogError();
++    test_thread_log_token();
+     test_CM_Get_Version();
+     test_device_interfaces();
+ }
+diff --git a/include/setupapi.h b/include/setupapi.h
+index 98528e96af5..98cd5c26d72 100644
+--- a/include/setupapi.h
++++ b/include/setupapi.h
+@@ -1358,6 +1358,12 @@ DECL_WINELIB_SETUPAPI_TYPE_AW(PSP_INF_SIGNER_INFO)
+ #define LogSevFatalError    0x00000003
+ #define LogSevMaximum       0x00000004
+ 
++typedef DWORDLONG SP_LOG_TOKEN;
++#define LOGTOKEN_UNSPECIFIED     0
++#define LOGTOKEN_NO_LOG          1
++#define LOGTOKEN_SETUPAPI_APPLOG 2
++#define LOGTOKEN_SETUPAPI_DEVLOG 3
++
+ #define SRCINFO_PATH           1
+ #define SRCINFO_TAGFILE        2
+ #define SRCINFO_DESCRIPTION    3
+@@ -1708,6 +1714,7 @@ WINSETUPAPI BOOL     WINAPI SetupGetMultiSzFieldA( PINFCONTEXT context, DWORD in
+ WINSETUPAPI BOOL     WINAPI SetupGetMultiSzFieldW( PINFCONTEXT context, DWORD index, PWSTR buffer, DWORD size, LPDWORD required );
+ #define                     SetupGetMultiSzField WINELIB_NAME_AW(SetupGetMultiSzField)
+ WINSETUPAPI BOOL     WINAPI SetupGetNonInteractiveMode(void);
++WINSETUPAPI SP_LOG_TOKEN WINAPI SetupGetThreadLogToken(void);
+ WINSETUPAPI BOOL     WINAPI SetupGetSourceFileLocationA( HINF hinf, PINFCONTEXT context, PCSTR filename, PUINT source_id, PSTR buffer, DWORD buffer_size, PDWORD required_size );
+ WINSETUPAPI BOOL     WINAPI SetupGetSourceFileLocationW( HINF hinf, PINFCONTEXT context, PCWSTR filename, PUINT source_id, PWSTR buffer, DWORD buffer_size, PDWORD required_size );
+ #define                     SetupGetSourceFileLocation WINELIB_NAME_AW(SetupGetSourceFileLocation)
+@@ -1848,6 +1855,7 @@ WINSETUPAPI BOOL     WINAPI SetupSetFileQueueAlternatePlatformW( HSPFILEQ, PSP_A
+ #define                     SetupSetFileQueueAlternatePlatform WINELIB_NAME_AW(SetupSetFileQueueAlternatePlatform)
+ WINSETUPAPI BOOL     WINAPI SetupSetFileQueueFlags( HSPFILEQ, DWORD, DWORD );
+ WINSETUPAPI BOOL     WINAPI SetupSetNonInteractiveMode(BOOL);
++WINSETUPAPI void     WINAPI SetupSetThreadLogToken(SP_LOG_TOKEN);
+ WINSETUPAPI BOOL     WINAPI SetupSetPlatformPathOverrideA(PCSTR);
+ WINSETUPAPI BOOL     WINAPI SetupSetPlatformPathOverrideW(PCWSTR);
+ #define                     SetupSetPlatformPathOverride WINELIB_NAME_AW(SetupSetPlatformPathOverride)
+-- 
+2.55.0
+
