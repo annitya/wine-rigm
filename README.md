@@ -103,13 +103,17 @@ cd /src
 # On the host, use the clone path printed by the setup script:
 cd ~/IdeaProjects/proton-cachyos-rigm
 ./wine-rigm/run-upstream-wine-rig-manager.sh \
-  --prefix build/rigm-vanilla-dotnet-XXXXXXXX
+  --prefix build/rigm-vanilla-dotnet-XXXXXXXX --dpi 192
 ```
 
 The .NET script uses standalone Winetricks and verified official .NET 4.0 and
 4.8 offline installers in `build/winetricks-cache/`. The clone path printed by
 the script replaces `XXXXXXXX`. This is still a diagnostic dependency path; see
 [current-status.md](current-status.md).
+The `--dpi 192` option matches the earlier high DPI prefix and persists in the
+standalone prefix; omit it on later runs. The runner restarts that prefix's Wine
+server before launch to isolate USB driver state and capture USB traces in the
+current run log.
 
 To apply the patches by hand from a clean checkout of the earlier CachyOS Wine
 base commit or upstream Wine 11.0:

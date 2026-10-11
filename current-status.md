@@ -41,15 +41,21 @@ source libraries; avoid patched app DLLs, private shims, and copied test modules
 - A clone of that prefix, `build/rigm-vanilla-dotnet-9sKpPxMU`, installed
   native .NET 4.0 and 4.8 using standalone Wine and Winetricks in the container.
   The CLR hash and .NET Release value match the verified installer, app files
-  are unchanged, and the same diagnostic call returned 0. Host GUI and USB
-  validation of this clone is pending. Logs:
+  are unchanged, and the same diagnostic call returned 0. On the host it
+  connected to the Profiler and completed USB sync. Rig Manager then exited
+  with status 3 after its UI constructor could not find Arial. The app's
+  `DebugLog.txt` identifies `KemperControlLibrary.Tuner` as the caller. Logs:
   `rig-manager-logs/wine-dotnet-20261011T225843Z-xZ2WIzfk/`.
+  `rig-manager-logs/wine-20261011T230230Z-JxWDeqVv/` has the crash.
+- After the runner registered an Arial substitute, the standalone Wine clone
+  opened Rig Manager, updated it from 4.2.12.1 to 4.3.13.1, completed Profiler
+  sync, and exited normally. The updated app also synced on its next launch.
+  See `rig-manager-logs/wine-20261011T231135Z-E0fuWGM3/`.
 
 ## Remaining work
 
-- **Standalone Wine validation:** Launch the native .NET clone on the host,
-  then test update and Profiler sync without Proton. The original standalone
-  Wine prefix remains separate and unchanged.
+- **Standalone Wine validation:** The updated app and USB sync work in the
+  native .NET clone at 192 DPI. The original standalone prefix remains separate.
 - **Out-of-box runtime setup:** The successful test still required the
   diagnostic script to remove Wine placeholder links before the official .NET
   installers could replace them. Winetricks' standard `dotnet48` verb fails
@@ -62,14 +68,33 @@ source libraries; avoid patched app DLLs, private shims, and copied test modules
   device's interface GUID and needs generic discovery. The local SetupAPI
   `SetupGetThreadLogToken`/setter implementation and the `WM_PARENTNOTIFY`
   workaround for `KemperControlLibrary.dll` also need suitable upstream forms.
-- **USB reliability:** On several native-prefix runs, writes completed while
-  ten reads stayed pending. Disconnecting and reconnecting the Kemper restored
-  sync immediately. The latest fresh-clone run synced successfully; the stall's
-  cause remains unknown.
+- **USB reliability:** A standalone Wine run after the earlier partial start
+  found the Profiler but did not advance sync: writes completed while ten reads
+  stayed pending. On exit, Wine cancelled all ten reads and released the USB
+  interface; the next run after reconnect synced. This does not establish
+  whether the device or Wine retained bad state. WineUSB's traces for that run
+  landed in `arial-font-query.log`, because the driver started during a registry
+  query. The runner now restarts its dedicated Wine server before each app run
+  so driver traces land in `launcher.log`; verify whether this also avoids
+  future reconnects.
+- **Rendering:** At 192 DPI, the lower editor is slow, shows a flickering white
+  rectangle while turning knobs, and sometimes needs a second click after an
+  effect or preset switch. The app uses Wine's built-in Direct2D/D3D11 path;
+  WineD3D defaults to OpenGL. The verbose launcher log contained about 12,000
+  `+seh` trace lines. Quiet OpenGL and quiet WineD3D Vulkan runs both exited 0
+  and synced, but the user saw no rendering improvement. The current path uses
+  `winex11.drv`. A warning-only reproduction in
+  `rig-manager-logs/wine-20261011T232606Z-DXT5S25e/` exited 0 and synced. It
+  showed no DXGI/WineD3D errors or failed Present call, but Wine Direct2D
+  skipped 480 `PushLayer`/`PopLayer` pairs and 240 `DrawImage` calls for effect
+  images. It also logged 144 unimplemented `AddArc` calls, 85 empty geometry
+  warnings, and two skipped `FillOpacityMask` calls. These are concrete missing
+  rendering features; their individual contribution to the flicker and delayed
+  redraw is not yet isolated. Next, implement and test generic Direct2D layer
+  and effect-image support, starting with the layer parameters used by the app.
 - **Residual logs:** The successful run still reports UPM/FileUpdater XML
   parsing errors and missing view-preference tables. No crash or sync failure
-  followed them. The lower editor rendering defect is deferred. An old
-  `Application.ExitInternal` exception has not recurred.
+  followed them. An old `Application.ExitInternal` exception has not recurred.
 
 `test-fresh-rig-manager.sh` installs and launches the original MSI; its
 `--reuse` mode reruns an installed prefix. `test-direct-dotnet48-rig-manager.sh`
