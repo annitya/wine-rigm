@@ -31,6 +31,9 @@ source libraries; avoid patched app DLLs, private shims, and copied test modules
   `wine --version` reports `wine-11.0-18-ge0381cf`. A GUI Wine build,
   standalone prefix installation, and physical USB run are the next
   verification steps.
+- A silent MSI attempt in the headless prefix stopped at LaunchConditions;
+  its .NET prerequisite search found no runtime. This headless build has no
+  Wine Mono package, so the host GUI run must install Mono when prompted.
 
 ## Remaining work
 

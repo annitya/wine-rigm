@@ -77,6 +77,8 @@ The build script clones the upstream Wine 11.0 mirror, applies all patches,
 and installs Wine into a private `build/wine-upstream-11.0-dist/` directory.
 The runner uses a separate `build/rigm-vanilla-prefix/`, captures logs under
 `rig-manager-logs/` in the invocation directory, and never calls Proton.
+Accept Wine's Wine Mono installation prompt when initializing the new prefix;
+Rig Manager's MSI checks for a .NET runtime before it installs.
 The host needs X11 or Wayland, FreeType, libusb, and both 64-bit and 32-bit
 MinGW development files to build the GUI and WoW64 support.
 
