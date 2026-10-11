@@ -34,20 +34,30 @@ source libraries; avoid patched app DLLs, private shims, and copied test modules
   SHA-256 hash. A fresh container prefix installed Mono and then the original
   Rig Manager MSI silently with exit status 0. Installed app DLL hashes match
   the original MSI. Graphical launch and physical USB still need host testing.
+- The first standalone Wine host launch showed a generic "missing components"
+  repair dialog. Rig Manager's launcher catches every exception and uses that
+  text; a separate diagnostic call exposed Wine Mono's actual
+  `InvalidProgramException` in `<Module>.Launch()` at IL offset `0x023f`.
+- A clone of that prefix, `build/rigm-vanilla-dotnet-9sKpPxMU`, installed
+  native .NET 4.0 and 4.8 using standalone Wine and Winetricks in the container.
+  The CLR hash and .NET Release value match the verified installer, app files
+  are unchanged, and the same diagnostic call returned 0. Host GUI and USB
+  validation of this clone is pending. Logs:
+  `rig-manager-logs/wine-dotnet-20261011T225843Z-xZ2WIzfk/`.
 
 ## Remaining work
 
-- **Standalone Wine validation:** Launch Rig Manager on the host with the
-  container-built Wine, then test update and Profiler sync without Proton.
-  The runner creates a private prefix separate from the working Proton setup.
+- **Standalone Wine validation:** Launch the native .NET clone on the host,
+  then test update and Profiler sync without Proton. The original standalone
+  Wine prefix remains separate and unchanged.
 - **Out-of-box runtime setup:** The successful test still required the
   diagnostic script to remove Wine placeholder links before the official .NET
   installers could replace them. Winetricks' standard `dotnet48` verb fails
   during its `dotnet40` prerequisite without this step. The script also has to
   switch back to Windows 7 after `dotnet40`; otherwise the .NET 4.8 installer
-  silently skips installation under Windows 10. Resolve these in Wine
-  or an open source dependency setup path, or fix the Mono exception so native
-  .NET is unnecessary. Then retest from a fresh prefix.
+  silently skips installation under Windows 10. Fix the Wine Mono launch and
+  sync failures, or make native .NET setup reliable through an open source
+  dependency path. Then retest from a fresh prefix.
 - **Upstreamable Wine changes:** WinUSB patch 0003 hardcodes this Kemper
   device's interface GUID and needs generic discovery. The local SetupAPI
   `SetupGetThreadLogToken`/setter implementation and the `WM_PARENTNOTIFY`

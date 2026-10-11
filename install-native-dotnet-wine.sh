@@ -8,7 +8,7 @@ usage() {
 Usage: ./install-native-dotnet-wine.sh [SOURCE_PREFIX] [DOTNET48_OFFLINE_EXE]
 
 Clones a Rig Manager Wine prefix, installs official .NET 4.0 and 4.8 into
-the clone, and leaves the source prefix untouched. Requires system Winetricks.
+the clone, and leaves the source prefix untouched. Uses standalone Winetricks.
 The output prefix can then be passed to run-upstream-wine-rig-manager.sh.
 EOF
 }
@@ -27,12 +27,16 @@ wine_dir="$build_root/wine-upstream-11.0-dist"
 wine="$wine_dir/bin/wine"
 wineserver="$wine_dir/bin/wineserver"
 [[ -x "$wine" && -x "$wineserver" ]] || die "Standalone Wine is not built at $wine_dir"
-winetricks=$(command -v winetricks) || die "Install standalone Winetricks first"
+if [[ -x "$build_root/winetricks-upstream/src/winetricks" ]]; then
+    winetricks="$build_root/winetricks-upstream/src/winetricks"
+else
+    winetricks=$(command -v winetricks) || die "Install standalone Winetricks first"
+fi
 source_prefix=$(realpath -e -- "${1:-$build_root/rigm-vanilla-prefix}") ||
     die "Source Wine prefix not found"
 [[ -f "$source_prefix/system.reg" && ! -L "$source_prefix" ]] ||
     die "Expected a standalone Wine prefix: $source_prefix"
-installer=${2:-"$HOME/.cache/winetricks/dotnet48/ndp48-x86-x64-allos-enu.exe"}
+installer=${2:-"$build_root/winetricks-cache/dotnet48/ndp48-x86-x64-allos-enu.exe"}
 installer=$(realpath -e -- "$installer") || die "Cached .NET 4.8 offline installer not found"
 installer_hash=$(sha256sum -- "$installer")
 [[ ${installer_hash%% *} == 95889d6de3f2070c07790ad6cf2000d33d9a1bdfc6a381725ab82ab1c314fd53 ]] ||
@@ -46,6 +50,19 @@ printf 'Source prefix: %s\nTest prefix: %s\nLogs: %s\n' \
 cp -a --reflink=auto -- "$source_prefix/." "$clone_prefix/"
 for user_dir in "$clone_prefix"/drive_c/users/*; do
     [[ -d "$user_dir" ]] || continue
+    # Wine links these shell folders to the host home. In the clone they must
+    # be private, or an installer or Rig Manager could write into the source.
+    for folder in Desktop Documents Downloads Music Pictures Videos; do
+        shell_folder="$user_dir/$folder"
+        [[ -L "$shell_folder" ]] || continue
+        resolved=$(realpath -m -- "$shell_folder")
+        if [[ "$resolved" != "$clone_prefix/"* ]]; then
+            printf '%s -> %s\n' "$shell_folder" "$(readlink -- "$shell_folder")" \
+                >> "$run_dir/isolated-shell-folders.txt"
+            unlink -- "$shell_folder"
+            mkdir -- "$shell_folder"
+        fi
+    done
     for relative in \
         'Documents/Kemper Amps/RigManager' \
         'AppData/Local/Kemper Amps/Rig Editor' \
@@ -57,6 +74,7 @@ for user_dir in "$clone_prefix"/drive_c/users/*; do
 done
 export WINEPREFIX="$clone_prefix" WINEARCH=win64 WINE="$wine" WINESERVER="$wineserver"
 export WINETRICKS_LATEST_VERSION_CHECK=disabled
+export W_CACHE=${W_CACHE:-"$build_root/winetricks-cache"}
 export PATH="$wine_dir/bin:$PATH"
 unset STEAM_COMPAT_DATA_PATH STEAM_COMPAT_CLIENT_INSTALL_PATH PROTON_LOG PROTON_LOG_DIR PROTON_USE_XALIA WINEDLLOVERRIDES WINELOADER
 

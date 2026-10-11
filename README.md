@@ -91,17 +91,24 @@ The container needs X11 or Wayland, FreeType, libusb, and both 64-bit and
 32-bit MinGW development files to build the GUI and WoW64 support. The build
 artifacts remain in the shared `build/` directory; no host compiler is needed.
 
-If Wine Mono reproduces the known startup crash, a native .NET diagnostic is
-available. It clones the standalone prefix and leaves the original untouched:
+Wine Mono currently throws `InvalidProgramException` in Rig Manager's mixed
+mode `Launch()` method; the app hides this behind a generic repair dialog. A
+native .NET diagnostic clones the standalone prefix and leaves the original
+untouched. Run the setup in the container and then use the printed clone path
+on the host:
 
 ```sh
-./install-native-dotnet-wine.sh
-./run-upstream-wine-rig-manager.sh --prefix build/rigm-vanilla-dotnet-XXXXXXXX
+cd /src
+./wine-rigm/install-native-dotnet-wine.sh
+# On the host, use the clone path printed by the setup script:
+cd ~/IdeaProjects/proton-cachyos-rigm
+./wine-rigm/run-upstream-wine-rig-manager.sh \
+  --prefix build/rigm-vanilla-dotnet-XXXXXXXX
 ```
 
-The .NET script requires standalone Winetricks and the verified official .NET
-4.8 offline installer in its cache. The clone path printed by the script
-replaces `XXXXXXXX`. This is still a diagnostic dependency path; see
+The .NET script uses standalone Winetricks and verified official .NET 4.0 and
+4.8 offline installers in `build/winetricks-cache/`. The clone path printed by
+the script replaces `XXXXXXXX`. This is still a diagnostic dependency path; see
 [current-status.md](current-status.md).
 
 To apply the patches by hand from a clean checkout of the earlier CachyOS Wine
