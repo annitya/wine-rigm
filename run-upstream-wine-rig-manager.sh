@@ -57,6 +57,8 @@ printf 'Wine: %s\nPrefix: %s\nLogs: %s\n' "$wine_dir" "$prefix" "$run_dir"
 if [[ ! -f "$prefix/system.reg" ]]; then
     "$wineboot" -u > "$run_dir/wineboot.log" 2>&1 ||
         die "Wine prefix initialization failed; inspect $run_dir/wineboot.log"
+    "$wineserver" -w > "$run_dir/wineboot-wait.log" 2>&1 ||
+        die "Wine prefix initialization did not finish; inspect $run_dir/wineboot-wait.log"
 fi
 
 app_dir="$prefix/drive_c/Program Files/Kemper Amps/Rig Manager"

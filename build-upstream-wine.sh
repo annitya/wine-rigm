@@ -11,7 +11,8 @@ Usage: ./build-upstream-wine.sh
 Builds a private upstream Wine 11.0 with the patches in patches/.
 RIGM_BUILD_DIR overrides the default build root beside this repository.
 The build must have X11 or Wayland, FreeType, libusb, and 64/32-bit MinGW
-development files available. Nothing is installed into /usr.
+development files available. The matching Wine Mono MSI is also downloaded.
+Nothing is installed into /usr.
 EOF
     exit 0
 fi
@@ -29,7 +30,7 @@ source_dir="$build_root/wine-upstream-11.0"
 object_dir="$build_root/wine-upstream-11.0-obj"
 install_dir="$build_root/wine-upstream-11.0-dist"
 
-for program in git make pkg-config x86_64-w64-mingw32-gcc i686-w64-mingw32-gcc; do
+for program in curl git make pkg-config x86_64-w64-mingw32-gcc i686-w64-mingw32-gcc; do
     command -v "$program" >/dev/null || die "Missing build tool: $program"
 done
 pkg-config --exists libusb-1.0 || die "Missing libusb-1.0 development files"
@@ -67,5 +68,23 @@ jobs=${RIGM_BUILD_JOBS:-8}
 [[ "$jobs" =~ ^[1-9][0-9]*$ ]] || die "RIGM_BUILD_JOBS must be a positive integer"
 make -C "$object_dir" -j"$jobs"
 make -C "$object_dir" install
+
+# Wine 11.0 expects this Wine Mono release when creating a fresh prefix.
+# Bundle the upstream MSI so the host can initialize the prefix offline.
+mono_name=wine-mono-10.4.1-x86.msi
+mono_sha=071f4b2887e1c97a11d791ff3d65be9429eed6dec4c2708888bfd546ba358e23
+mono_cache="$build_root/$mono_name"
+if [[ ! -f "$mono_cache" ]]; then
+    printf 'Downloading Wine Mono 10.4.1...\n'
+    curl --fail --location --retry 3 --output "$mono_cache.partial" \
+        "https://dl.winehq.org/wine/wine-mono/10.4.1/$mono_name"
+    download_sha=$(sha256sum -- "$mono_cache.partial")
+    [[ ${download_sha%% *} == "$mono_sha" ]] || die "Wine Mono download hash mismatch"
+    mv -- "$mono_cache.partial" "$mono_cache"
+fi
+cached_sha=$(sha256sum -- "$mono_cache")
+[[ ${cached_sha%% *} == "$mono_sha" ]] || die "Wine Mono cache hash mismatch: $mono_cache"
+install -Dm644 -- "$mono_cache" "$install_dir/share/wine/mono/$mono_name"
+
 "$install_dir/bin/wine" --version
 printf 'Standalone Wine installed at %s\n' "$install_dir"

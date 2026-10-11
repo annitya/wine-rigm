@@ -27,20 +27,19 @@ source libraries; avoid patched app DLLs, private shims, and copied test modules
   and the updated app worked in the existing 192 DPI Proton prefix. This has
   not yet been verified on standalone Wine.
 - All 18 patches apply to upstream Wine 11.0 without conflicts. The patched
-  Wine source completes a full headless x86_64 build and private install;
-  `wine --version` reports `wine-11.0-18-ge0381cf`. A GUI Wine build,
-  standalone prefix installation, and physical USB run are the next
-  verification steps.
-- A silent MSI attempt in the headless prefix stopped at LaunchConditions;
-  its .NET prerequisite search found no runtime. This headless build has no
-  Wine Mono package, so the host GUI run must install Mono when prompted.
+  Wine source completes a full x86_64/i386 GUI build and private install
+  inside the container; `wine --version` reports `wine-11.0-18-ge0381cf`.
+  X11, Wayland, OpenGL, WineUSB, and 32-bit modules are present.
+- The container build bundles the Wine Mono 10.4.1 MSI with Wine's expected
+  SHA-256 hash. A fresh container prefix installed Mono and then the original
+  Rig Manager MSI silently with exit status 0. Installed app DLL hashes match
+  the original MSI. Graphical launch and physical USB still need host testing.
 
 ## Remaining work
 
-- **Standalone Wine validation:** Build upstream Wine with X11 or Wayland and
-  WoW64 support, install Rig Manager into a new Wine prefix, and test launch,
-  update, and Profiler sync without Proton. The scripts in this repository
-  isolate that build and prefix from the working Proton setup.
+- **Standalone Wine validation:** Launch Rig Manager on the host with the
+  container-built Wine, then test update and Profiler sync without Proton.
+  The runner creates a private prefix separate from the working Proton setup.
 - **Out-of-box runtime setup:** The successful test still required the
   diagnostic script to remove Wine placeholder links before the official .NET
   installers could replace them. Winetricks' standard `dotnet48` verb fails

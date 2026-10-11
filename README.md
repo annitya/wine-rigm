@@ -64,23 +64,32 @@ Manager's window classes. These need generic designs before upstream submission.
 
 ## Apply and build
 
-For a standalone upstream Wine build, with no Proton launcher or runtime:
+Build standalone upstream Wine inside the development container, where this
+project is mounted at `/src`:
 
 ```sh
-./build-upstream-wine.sh
-./run-upstream-wine-rig-manager.sh \
-  --installer '/path/to/Rig_Manager_4_2_12_Windows 64-bit.msi' --install-only
-./run-upstream-wine-rig-manager.sh
+cd /src
+./wine-rigm/build-upstream-wine.sh
+```
+
+Run the resulting Wine build on the host from the shared project directory:
+
+```sh
+cd ~/IdeaProjects/proton-cachyos-rigm
+./wine-rigm/run-upstream-wine-rig-manager.sh --install-only
+./wine-rigm/run-upstream-wine-rig-manager.sh
 ```
 
 The build script clones the upstream Wine 11.0 mirror, applies all patches,
-and installs Wine into a private `build/wine-upstream-11.0-dist/` directory.
+installs Wine into a private `build/wine-upstream-11.0-dist/` directory, and
+bundles the matching Wine Mono MSI after checking its SHA-256 hash.
 The runner uses a separate `build/rigm-vanilla-prefix/`, captures logs under
 `rig-manager-logs/` in the invocation directory, and never calls Proton.
-Accept Wine's Wine Mono installation prompt when initializing the new prefix;
+Wine installs the bundled Mono into the new prefix during initialization;
 Rig Manager's MSI checks for a .NET runtime before it installs.
-The host needs X11 or Wayland, FreeType, libusb, and both 64-bit and 32-bit
-MinGW development files to build the GUI and WoW64 support.
+The container needs X11 or Wayland, FreeType, libusb, and both 64-bit and
+32-bit MinGW development files to build the GUI and WoW64 support. The build
+artifacts remain in the shared `build/` directory; no host compiler is needed.
 
 If Wine Mono reproduces the known startup crash, a native .NET diagnostic is
 available. It clones the standalone prefix and leaves the original untouched:
