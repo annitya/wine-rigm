@@ -2,9 +2,9 @@
 
 ## Goal
 
-Run an unmodified, normally installed Rig Manager from a fresh prefix. Put
-required compatibility fixes in Wine, Proton, or other open source libraries;
-avoid patched app DLLs, private shims, and copied test modules.
+Run an unmodified, normally installed Rig Manager from a fresh upstream Wine
+prefix without Proton. Put required compatibility fixes in Wine or other open
+source libraries; avoid patched app DLLs, private shims, and copied test modules.
 
 ## Verified
 
@@ -23,18 +23,27 @@ avoid patched app DLLs, private shims, and copied test modules.
   and `rig-manager-logs/rerun-20261011T185615Z-WmymVeFr/`.
 - This result strongly implicates Wine Mono or its interaction with another
   runtime dependency, but does not isolate a particular Mono defect.
-- The user reports that Rig Manager's in-app updater completed installation in
-  the existing 192 DPI prefix. The updated application has not yet been
-  relaunched or verified.
+- The user reports that Rig Manager's in-app updater completed installation
+  and the updated app worked in the existing 192 DPI Proton prefix. This has
+  not yet been verified on standalone Wine.
+- All 18 patches apply to upstream Wine 11.0 without conflicts. The patched
+  Wine source completes a full headless x86_64 build and private install;
+  `wine --version` reports `wine-11.0-18-ge0381cf`. A GUI Wine build,
+  standalone prefix installation, and physical USB run are the next
+  verification steps.
 
 ## Remaining work
 
+- **Standalone Wine validation:** Build upstream Wine with X11 or Wayland and
+  WoW64 support, install Rig Manager into a new Wine prefix, and test launch,
+  update, and Profiler sync without Proton. The scripts in this repository
+  isolate that build and prefix from the working Proton setup.
 - **Out-of-box runtime setup:** The successful test still required the
   diagnostic script to remove Wine placeholder links before the official .NET
   installers could replace them. Winetricks' standard `dotnet48` verb fails
   during its `dotnet40` prerequisite without this step. The script also has to
   switch back to Windows 7 after `dotnet40`; otherwise the .NET 4.8 installer
-  silently skips installation under Windows 10. Resolve these in Wine/Proton
+  silently skips installation under Windows 10. Resolve these in Wine
   or an open source dependency setup path, or fix the Mono exception so native
   .NET is unnecessary. Then retest from a fresh prefix.
 - **Upstreamable Wine changes:** WinUSB patch 0003 hardcodes this Kemper

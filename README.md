@@ -1,8 +1,9 @@
 # Wine WinUSB support for Kemper Rig Manager
 
 This repository holds an experimental Wine patch series for unmodified Kemper
-Rig Manager 4.2.12.1. It targets the CachyOS Wine
-commit `b5f2dc7b5906ef864f83df8fef94c9f539eaad2d` used by Proton-CachyOS.
+Rig Manager. The series was developed on CachyOS Wine commit
+`b5f2dc7b5906ef864f83df8fef94c9f539eaad2d` and also applies without
+conflicts to upstream Wine 11.0.
 
 The patches are ordered:
 
@@ -63,7 +64,37 @@ Manager's window classes. These need generic designs before upstream submission.
 
 ## Apply and build
 
-From a clean checkout of the Wine base commit:
+For a standalone upstream Wine build, with no Proton launcher or runtime:
+
+```sh
+./build-upstream-wine.sh
+./run-upstream-wine-rig-manager.sh \
+  --installer '/path/to/Rig_Manager_4_2_12_Windows 64-bit.msi' --install-only
+./run-upstream-wine-rig-manager.sh
+```
+
+The build script clones the upstream Wine 11.0 mirror, applies all patches,
+and installs Wine into a private `build/wine-upstream-11.0-dist/` directory.
+The runner uses a separate `build/rigm-vanilla-prefix/`, captures logs under
+`rig-manager-logs/` in the invocation directory, and never calls Proton.
+The host needs X11 or Wayland, FreeType, libusb, and both 64-bit and 32-bit
+MinGW development files to build the GUI and WoW64 support.
+
+If Wine Mono reproduces the known startup crash, a native .NET diagnostic is
+available. It clones the standalone prefix and leaves the original untouched:
+
+```sh
+./install-native-dotnet-wine.sh
+./run-upstream-wine-rig-manager.sh --prefix build/rigm-vanilla-dotnet-XXXXXXXX
+```
+
+The .NET script requires standalone Winetricks and the verified official .NET
+4.8 offline installer in its cache. The clone path printed by the script
+replaces `XXXXXXXX`. This is still a diagnostic dependency path; see
+[current-status.md](current-status.md).
+
+To apply the patches by hand from a clean checkout of the earlier CachyOS Wine
+base commit or upstream Wine 11.0:
 
 ```sh
 git am /path/to/wine-rigm/patches/*.patch
@@ -87,7 +118,7 @@ All three binaries must be installed together because the private IOCTLs and
 Unix calls span these modules. Build artifacts are intentionally not tracked
 by Git.
 
-The fresh-prefix scripts require a complete patched Proton build at
+The earlier fresh-prefix scripts require a complete patched Proton build at
 `build/build-rigm-test/dist/` in this checkout or its parent directory. They
 use the original Rig Manager MSI and leave its installed DLLs unchanged:
 
