@@ -70,6 +70,9 @@ The patches are ordered:
 22. Add a dedicated `d2dpaint` trace for Direct2D presentation and Win32 paint
     order. This is diagnostic and should be removed after the redraw issue is
     identified.
+23. Extend `d2dpaint` tracing to DXGI surface DC access and large GDI bitmap
+    copies, to identify how the editor's bitmap target reaches its window.
+    This is diagnostic and should be removed after the redraw issue is found.
 
 Patch 17 names Rig Manager's window classes and still needs a generic design
 before upstream submission. Patch 3 now uses device-provided descriptors; it

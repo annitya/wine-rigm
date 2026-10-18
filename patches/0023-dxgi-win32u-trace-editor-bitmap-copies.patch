@@ -1,0 +1,68 @@
+From 16b43402e0efab538d56abacb04b1bc5f9b511c0 Mon Sep 17 00:00:00 2001
+From: Rig Manager Wine patches <rigm-patches@localhost>
+Date: Sun, 18 Oct 2026 16:40:39 +0000
+Subject: [PATCH] dxgi, win32u: Trace editor bitmap copies
+
+---
+ dlls/dxgi/resource.c | 7 +++++++
+ dlls/win32u/bitblt.c | 5 +++++
+ 2 files changed, 12 insertions(+)
+
+diff --git a/dlls/dxgi/resource.c b/dlls/dxgi/resource.c
+index 67921de..bdd65f4 100644
+--- a/dlls/dxgi/resource.c
++++ b/dlls/dxgi/resource.c
+@@ -20,6 +20,7 @@
+ #include "dxgi_private.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(dxgi);
++WINE_DECLARE_DEBUG_CHANNEL(d2dpaint);
+ 
+ /* Inner IUnknown methods */
+ 
+@@ -231,6 +232,9 @@ static HRESULT STDMETHODCALLTYPE dxgi_surface_GetDC(IDXGISurface2 *iface, BOOL d
+     if (SUCCEEDED(hr))
+        resource->dc = *hdc;
+ 
++    TRACE_(d2dpaint)("dxgi get dc surface %p discard %u hr %#lx hdc %p.\n",
++            resource, discard, hr, SUCCEEDED(hr) ? *hdc : NULL);
++
+     return hr;
+ }
+ 
+@@ -249,6 +253,9 @@ static HRESULT STDMETHODCALLTYPE dxgi_surface_ReleaseDC(IDXGISurface2 *iface, RE
+             resource->subresource_idx, resource->dc);
+     wined3d_mutex_unlock();
+ 
++    TRACE_(d2dpaint)("dxgi release dc surface %p hdc %p dirty %s hr %#lx.\n",
++            resource, resource->dc, wine_dbgstr_rect(dirty_rect), hr);
++
+     return hr;
+ }
+ 
+diff --git a/dlls/win32u/bitblt.c b/dlls/win32u/bitblt.c
+index 7721d3b..e2d1758 100644
+--- a/dlls/win32u/bitblt.c
++++ b/dlls/win32u/bitblt.c
+@@ -34,6 +34,7 @@
+ #include "wine/debug.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(bitblt);
++WINE_DECLARE_DEBUG_CHANNEL(d2dpaint);
+ 
+ static inline BOOL rop_uses_src( DWORD rop )
+ {
+@@ -632,6 +633,10 @@ BOOL WINAPI NtGdiStretchBlt( HDC hdcDst, INT xDst, INT yDst, INT widthDst, INT h
+             PHYSDEV dst_dev = GET_DC_PHYSDEV( dcDst, pStretchBlt );
+             ret = dst_dev->funcs->pStretchBlt( dst_dev, &dst, src_dev, &src, rop );
+         }
++        if (widthDst >= 100 && heightDst >= 50)
++            TRACE_(d2dpaint)("blit src %p (%d,%d) %dx%d visible %s dst %p (%d,%d) %dx%d visible %s rop %#lx result %u.\n",
++                    hdcSrc, xSrc, ySrc, widthSrc, heightSrc, wine_dbgstr_rect(&src.visrect),
++                    hdcDst, xDst, yDst, widthDst, heightDst, wine_dbgstr_rect(&dst.visrect), rop, ret);
+         release_dc_ptr( dcSrc );
+     }
+     release_dc_ptr( dcDst );
+-- 
+2.55.0
+

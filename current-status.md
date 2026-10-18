@@ -26,9 +26,9 @@ source libraries; avoid patched app DLLs, private shims, and copied test modules
 - The user reports that Rig Manager's in-app updater completed installation
   and the updated app worked in the existing 192 DPI Proton prefix. This has
   not yet been verified on standalone Wine.
-- All 22 patches apply to upstream Wine 11.0 without conflicts. The patched
+- All 23 patches apply to upstream Wine 11.0 without conflicts. The patched
   Wine source completes a full x86_64/i386 GUI build and private install
-  inside the container; the current build reports `wine-11.0-22-gae7c0bb`.
+  inside the container; the current build reports `wine-11.0-23-g5cdc996`.
   X11, Wayland, OpenGL, WineUSB, and 32-bit modules are present.
 - The container build bundles the Wine Mono 10.4.1 MSI with Wine's expected
   SHA-256 hash. A fresh container prefix installed Mono and then the original
@@ -103,8 +103,17 @@ source libraries; avoid patched app DLLs, private shims, and copied test modules
   opacity mask draws, and 738 empty geometry warnings
   (`rig-manager-logs/wine-20261018T162625Z-cQlrBkzJ/`). Those small masks do
   not explain the large white area by themselves. Patch 0022 adds targeted
-  `d2dpaint` traces for Direct2D surface presentation and Win32 paint order;
-  use these to locate the redraw fault before changing render behavior.
+  `d2dpaint` traces for Direct2D surface presentation and Win32 paint order.
+  A host run on patch 0022 (`rig-manager-logs/wine-20261018T163516Z-vL8adW1k/`)
+  showed 16,222 invalidations of the 1915x96 effect icon strip and 4,813 of
+  the 1917x414 lower editor, with only dozens of actual paints. The first
+  burst lasted about six seconds before either control painted. Direct2D
+  drawing during paint took only a few milliseconds and used bitmap targets;
+  Wine's Direct2D window/DC present functions were not called. The user says
+  the lower editor eventually updates after several seconds, while the effect
+  selector stays stale. Patch 0023 traces DXGI surface DC access and large GDI
+  copies to find how the bitmap reaches the window. The `slow.png` screenshot
+  mentioned by the user was not present in the workspace at inspection time.
 - **Residual logs:** Missing view-preference tables were logged at launch in
   earlier runs that synced. The latest RunDLL screenshot points to prefix
   update instead. An old `Application.ExitInternal` exception has not recurred.
