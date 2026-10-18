@@ -26,11 +26,12 @@ source libraries; avoid patched app DLLs, private shims, and copied test modules
 - The user reports that Rig Manager's in-app updater completed installation
   and the updated app worked in the existing 192 DPI Proton prefix. This has
   not yet been verified on standalone Wine.
-- All 27 patches apply to upstream Wine 11.0 without conflicts. The patched
+- All 28 patches apply to upstream Wine 11.0 without conflicts. The patched
   Wine source completes a full x86_64/i386 GUI build and private install
-  inside the container; the current build reports `wine-11.0-27-gb5da336`.
+  inside the container; the current build reports `wine-11.0-28-g7bf790f`.
   Patches 0022-0027 contain rendering diagnostics and can be removed once the
-  compatibility fixes are ready for upstream review.
+  compatibility fixes are ready for upstream review. Patch 0028 still has a
+  small diagnostic trace marker to remove before upstream review.
   X11, Wayland, OpenGL, WineUSB, and 32-bit modules are present.
 - The container build bundles the Wine Mono 10.4.1 MSI with Wine's expected
   SHA-256 hash. A fresh container prefix installed Mono and then the original
@@ -136,8 +137,15 @@ source libraries; avoid patched app DLLs, private shims, and copied test modules
   disappeared for seconds (`disappear.png`). The same 190 large copies still
   took about 5.1 seconds in the shared GDI path, so X11 presentation was not
   the only cause. See `rig-manager-logs/wine-20261018T170729Z-QmQkNHVz/`.
-  Patch 0027 separates image read, write, and conversion timings within the
-  GDI fallback to identify the specific cost before changing the copy path.
+  Patch 0027 measured the next host run
+  (`rig-manager-logs/wine-20261018T171451Z-4XUjhEEZ/`): image read and first
+  write took negligible time, but the first write returned
+  `ERROR_TRANSFORM_NOT_SUPPORTED` for 2x scaling. Wine then used its generic
+  software HALFTONE scaler, which consumed roughly 27 ms per editor copy.
+  Patch 0028 adds a 32-bit exact-2x bilinear path that preserves the existing
+  filter's rounding. Its arithmetic matched the existing calculation for all
+  65,536 input byte pairs and 20,736 pixels of varied small images. Host
+  performance and visual correctness still need testing.
   The `slow.png` screenshot mentioned by the user was not present in the
   workspace at inspection time.
 - **Residual logs:** Missing view-preference tables were logged at launch in

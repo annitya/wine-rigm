@@ -1,0 +1,88 @@
+From 89d100a40122d16b6f957d869515793071bad9f2 Mon Sep 17 00:00:00 2001
+From: annitya <annitya@users.noreply.github.com>
+Date: Sun, 18 Oct 2026 17:19:37 +0000
+Subject: [PATCH] win32u: Accelerate exact 2x 32-bit halftone scaling
+
+---
+ dlls/win32u/dibdrv/primitives.c | 51 +++++++++++++++++++++++++++++++++
+ 1 file changed, 51 insertions(+)
+
+diff --git a/dlls/win32u/dibdrv/primitives.c b/dlls/win32u/dibdrv/primitives.c
+index 3633c68..e33c548 100644
+--- a/dlls/win32u/dibdrv/primitives.c
++++ b/dlls/win32u/dibdrv/primitives.c
+@@ -30,6 +30,7 @@
+ #include "wine/debug.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(dib);
++WINE_DECLARE_DEBUG_CHANNEL(d2dpaint);
+ 
+ /* Bayer matrices for dithering */
+ 
+@@ -7481,6 +7482,47 @@ static void calc_halftone_params( const struct bitblt_coords *dst, const struct
+     *src_inc_y = mirrored_y ? -(float)src_height / dst_height : (float)src_height / dst_height;
+ }
+ 
++static inline DWORD average_888( DWORD a, DWORD b )
++{
++    DWORD common = (a & b) & 0x00ffffff;
++    DWORD different = (a ^ b) & 0x00ffffff;
++
++    /* Match linear_interpolate() at delta 0.5, including its rounding. */
++    return common + ((different & 0x00fefefe) >> 1) + (different & 0x00010101);
++}
++
++static void halftone_888_2x( const dib_info *dst_dib, const RECT *dst_rect,
++                              const dib_info *src_dib, const RECT *src_rect )
++{
++    int src_width = src_rect->right - src_rect->left;
++    int src_height = src_rect->bottom - src_rect->top;
++    int x, y;
++
++    TRACE_(d2dpaint)("2x bilinear 888 copy %dx%d.\n", src_width, src_height);
++
++    for (y = 0; y < src_height; ++y)
++    {
++        const DWORD *top = get_pixel_ptr_32( src_dib, src_rect->left, src_rect->top + y );
++        const DWORD *bottom = get_pixel_ptr_32( src_dib, src_rect->left,
++                                                src_rect->top + min( y + 1, src_height - 1 ) );
++        DWORD *dst_top = get_pixel_ptr_32( dst_dib, dst_rect->left, dst_rect->top + 2 * y );
++        DWORD *dst_bottom = get_pixel_ptr_32( dst_dib, dst_rect->left, dst_rect->top + 2 * y + 1 );
++
++        for (x = 0; x < src_width; ++x)
++        {
++            int next = min( x + 1, src_width - 1 );
++            DWORD a = top[x] & 0x00ffffff, b = top[next] & 0x00ffffff;
++            DWORD c = bottom[x] & 0x00ffffff, d = bottom[next] & 0x00ffffff;
++            DWORD ab = average_888( a, b ), cd = average_888( c, d );
++
++            dst_top[2 * x] = a;
++            dst_top[2 * x + 1] = ab;
++            dst_bottom[2 * x] = average_888( a, c );
++            dst_bottom[2 * x + 1] = average_888( ab, cd );
++        }
++    }
++}
++
+ static void halftone_888( const dib_info *dst_dib, const struct bitblt_coords *dst,
+                           const dib_info *src_dib, const struct bitblt_coords *src )
+ {
+@@ -7496,6 +7538,15 @@ static void halftone_888( const dib_info *dst_dib, const struct bitblt_coords *d
+     calc_halftone_params( dst, src, &dst_rect, &src_rect, &src_start_x, &src_start_y, &src_inc_x,
+                           &src_inc_y );
+ 
++    if (src->width > 0 && src->height > 0 && dst->width > 0 && dst->height > 0 &&
++        src_dib->funcs == &funcs_8888 &&
++        dst_rect.right - dst_rect.left == 2 * (src_rect.right - src_rect.left) &&
++        dst_rect.bottom - dst_rect.top == 2 * (src_rect.bottom - src_rect.top))
++    {
++        halftone_888_2x( dst_dib, &dst_rect, src_dib, &src_rect );
++        return;
++    }
++
+     float_y = src_start_y;
+     dst_ptr = get_pixel_ptr_32( dst_dib, dst_rect.left, dst_rect.top );
+     for (dst_y = 0; dst_y < dst_rect.bottom - dst_rect.top; ++dst_y)
+-- 
+2.55.0
+
