@@ -124,8 +124,14 @@ source libraries; avoid patched app DLLs, private shims, and copied test modules
   invalidations spent about 8 ms. The repeated redraw requests themselves do
   not account for the seconds of delay. During the slow interval, the app
   repeatedly copied large 1920x424 logical bitmaps into 3840x848 physical
-  destinations about 35 times per second. Patch 0026 times bitmap preparation
-  and backend copies to determine whether those operations consume the gap.
+  destinations about 35 times per second. Patch 0026 measured these copies in
+  `rig-manager-logs/wine-20261018T165816Z-h5hmnYTD/`: 190 editor-area copies
+  took 5.15 seconds total, averaging 27 ms each; during the slowest seconds,
+  bitmap copies occupied roughly 90-98% of the main thread. The expensive
+  path is Wine's X11 client-surface presentation, which scales the 192 DPI
+  surface to the physical display size. The runner now has a reversible
+  `--graphics-driver wayland|x11|auto` option to test whether Wine's Wayland
+  presentation avoids this X11 scaling bottleneck.
   The `slow.png` screenshot mentioned by the user was not present in the
   workspace at inspection time.
 - **Residual logs:** Missing view-preference tables were logged at launch in

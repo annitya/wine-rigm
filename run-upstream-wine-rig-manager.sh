@@ -5,12 +5,14 @@ set -euo pipefail
 die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 usage() {
     cat <<'EOF'
-Usage: ./run-upstream-wine-rig-manager.sh [--installer FILE] [--prefix DIR] [--dpi NUMBER] [--install-only]
+Usage: ./run-upstream-wine-rig-manager.sh [--installer FILE] [--prefix DIR] [--dpi NUMBER] [--graphics-driver x11|wayland|auto] [--install-only]
 
 Runs the Wine build made by build-upstream-wine.sh. The default prefix is a
 new private build/rigm-vanilla-prefix; no Proton launcher or compatdata is used.
 RIGM_BUILD_DIR overrides the build root. RIGM_WINEDEBUG overrides logging.
 --dpi sets this prefix's display DPI (96-480), as in winecfg. The setting persists.
+--graphics-driver chooses Wine's display driver for this prefix. Use auto to
+restore Wine's default order. The setting persists until changed again.
 EOF
 }
 
@@ -25,16 +27,22 @@ prefix=
 installer=
 install_only=0
 dpi=
+graphics_driver=
 while (( $# )); do
     case $1 in
         --installer) (( $# >= 2 )) || die "--installer needs a file"; installer=$2; shift 2 ;;
         --prefix) (( $# >= 2 )) || die "--prefix needs a directory"; prefix=$2; shift 2 ;;
         --dpi) (( $# >= 2 )) || die "--dpi needs a number"; dpi=$2; shift 2 ;;
+        --graphics-driver) (( $# >= 2 )) || die "--graphics-driver needs x11, wayland, or auto"; graphics_driver=$2; shift 2 ;;
         --install-only) install_only=1; shift ;;
         --help|-h) usage; exit 0 ;;
         *) usage >&2; die "Unknown argument: $1" ;;
     esac
 done
+if [[ -n "$graphics_driver" ]]; then
+    [[ "$graphics_driver" == x11 || "$graphics_driver" == wayland || "$graphics_driver" == auto ]] ||
+        die "Graphics driver must be x11, wayland, or auto"
+fi
 if [[ -n "$dpi" ]]; then
     [[ "$dpi" =~ ^[0-9]+$ ]] || die "DPI must be a number from 96 to 480"
     (( 10#$dpi >= 96 && 10#$dpi <= 480 )) || die "DPI must be from 96 to 480"
@@ -112,6 +120,25 @@ if [[ -n "$dpi" ]]; then
         /t REG_DWORD /d "$((10#$dpi))" /f > "$run_dir/dpi-set.log" 2>&1 ||
         die "Could not set $dpi DPI; inspect $run_dir/dpi-set.log"
     printf 'Wine prefix DPI: %s\n' "$dpi"
+fi
+if [[ -n "$graphics_driver" ]]; then
+    driver_key='HKCU\Software\Wine\Drivers'
+    case $graphics_driver in
+        x11) driver_order='x11,wayland' ;;
+        wayland) driver_order='wayland,x11' ;;
+        auto) driver_order= ;;
+    esac
+    if [[ -n "$driver_order" ]]; then
+        WINEDEBUG=-all "$wine" reg add "$driver_key" /v Graphics /t REG_SZ /d "$driver_order" /f \
+            > "$run_dir/graphics-driver-set.log" 2>&1 ||
+            die "Could not select the $graphics_driver graphics driver; inspect $run_dir/graphics-driver-set.log"
+    elif WINEDEBUG=-all "$wine" reg query "$driver_key" /v Graphics \
+            > "$run_dir/graphics-driver-query.log" 2>&1; then
+        WINEDEBUG=-all "$wine" reg delete "$driver_key" /v Graphics /f \
+            > "$run_dir/graphics-driver-set.log" 2>&1 ||
+            die "Could not restore the default graphics driver; inspect $run_dir/graphics-driver-set.log"
+    fi
+    printf 'Wine graphics driver: %s\n' "$graphics_driver"
 fi
 
 app_dir="$prefix/drive_c/Program Files/Kemper Amps/Rig Manager"
