@@ -118,8 +118,14 @@ source libraries; avoid patched app DLLs, private shims, and copied test modules
   The next `+win` run showed Rig Manager reparenting a WinForms tree view after
   setting it to 12x0 pixels; a neighboring pane is also set to 0 height.
   This explains the blank upper area, but not why the app chooses those sizes.
-  See `rig-manager-logs/wine-20261018T174350Z-AQrsCCx5/`. Keep the override
-  off for normal use while investigating a sharper DPI-unaware path.
+  See `rig-manager-logs/wine-20261018T174350Z-AQrsCCx5/`. Clearing Rig
+  Manager's saved Form1 layout in a separate prefix did not restore the upper
+  library pane (`rig-manager-logs/wine-20261018T180529Z-xYa7THqe/`). Native
+  DPI drawing also brought back white knob flicker, though right-click menus
+  worked. The original launcher targets .NET 4.8, calls `EnableVisualStyles`,
+  and its app config requests `DpiAwareness=system`; native .NET's installed
+  WinForms assembly recognizes that value. Trace whether this request succeeds
+  on Wine before changing the renderer. Keep the override off for normal use.
 - **Exit crash:** The same `+win` run exited 5 after a page fault in Rig Manager
   during nested WinHTTP data-available/read-complete callbacks. Its
   `C:\backtrace.txt` is preserved in the run log, and the launcher trace was
