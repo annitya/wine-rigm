@@ -95,9 +95,15 @@ source libraries; avoid patched app DLLs, private shims, and copied test modules
   reads, though writes completed, then dropped the Profiler. Both the failed
   and preceding successful runs had the same early USB control stalls; those
   stalls are not the difference. The failed run exited normally and released
-  the interface (`rig-manager-logs/wine-20261018T182510Z-so71H3aL/`). Retry
-  without reconnecting first, then reconnect if needed, to test recovery.
-  The runner restarts its dedicated Wine server before each app run so driver
+  the interface (`rig-manager-logs/wine-20261018T182510Z-so71H3aL/`). A retry
+  without reconnecting again discovered the Profiler, reset both bulk pipes,
+  and completed six writes, but none of its ten pending reads received data.
+  Reconnecting the Kemper before the next run restored reads and completed sync
+  (`wine-20261018T183258Z-BY8zWQ4A/`, `wine-20261018T183333Z-UeYAo972/`).
+  Test whether a USB port reset restores sync without unplugging using the
+  serial-matched `tools/usb-port-reset.py` probe; do not add an unconditional
+  device reset to Wine based on this evidence alone. The
+  runner restarts its dedicated Wine server before each app run so driver
   traces land in `launcher.log`.
 - **Rendering:** Patches 0019 and 0021 fixed knob flicker and a skipped
   ColorMatrix draw. At 192 DPI, Wine scales Rig Manager's 96 DPI bitmap surface
