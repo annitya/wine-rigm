@@ -28,7 +28,7 @@ source libraries; avoid patched app DLLs, private shims, and copied test modules
   not yet been verified on standalone Wine.
 - All 18 patches apply to upstream Wine 11.0 without conflicts. The patched
   Wine source completes a full x86_64/i386 GUI build and private install
-  inside the container; `wine --version` reports `wine-11.0-18-ge0381cf`.
+  inside the container; the current build reports `wine-11.0-18-gf8656a6`.
   X11, Wayland, OpenGL, WineUSB, and 32-bit modules are present.
 - The container build bundles the Wine Mono 10.4.1 MSI with Wine's expected
   SHA-256 hash. A fresh container prefix installed Mono and then the original
@@ -67,10 +67,14 @@ source libraries; avoid patched app DLLs, private shims, and copied test modules
 - **Upstreamable Wine changes:** WinUSB patch 0003 now discovers interface
   GUIDs from Microsoft OS 2.0 or 1.0 USB descriptors; the Kemper vendor ID and
   GUID are no longer in Wine. The connected Profiler exposes an MS OS 2.0 BOS
-  capability with vendor request code 2 and a 178-byte descriptor set. A host
-  run must show a positive GUID-discovery trace for interface 0 and successful
-  sync; the existing prefix still contains an old registration, so
-  sync alone would not prove discovery. The local
+  capability with vendor request code 2 and a 178-byte descriptor set. The
+  first host run with this patch saw the Profiler but found zero interface
+  GUIDs; Rig Manager started without connecting. The parser compared the
+  descriptor's zero-based configuration index with the USB configuration value.
+  That comparison is corrected locally and awaits a host retest. The next run
+  should log the BOS request, configuration subset, a positive GUID count for
+  interface 0, and successful sync. The existing prefix contains an old
+  registration, so sync alone would not prove discovery. The local
   SetupAPI `SetupGetThreadLogToken`/setter implementation and the
   `WM_PARENTNOTIFY` workaround for `KemperControlLibrary.dll` still need
   suitable upstream forms.
@@ -98,9 +102,11 @@ source libraries; avoid patched app DLLs, private shims, and copied test modules
   rendering features; their individual contribution to the flicker and delayed
   redraw is not yet isolated. Next, implement and test generic Direct2D layer
   and effect-image support, starting with the layer parameters used by the app.
-- **Residual logs:** The successful run still reports UPM/FileUpdater XML
-  parsing errors and missing view-preference tables. No crash or sync failure
-  followed them. An old `Application.ExitInternal` exception has not recurred.
+- **Residual logs:** The latest run reports two missing view-preference tables
+  at launch, matching the count of user-reported error popups, but their exact
+  text has not been captured. Similar table errors occurred in earlier runs
+  that synced. No crash followed them. An old `Application.ExitInternal`
+  exception has not recurred.
 
 `test-fresh-rig-manager.sh` installs and launches the original MSI; its
 `--reuse` mode reruns an installed prefix. `test-direct-dotnet48-rig-manager.sh`

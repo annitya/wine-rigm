@@ -1,17 +1,17 @@
-From f7d6f8d4a21cf72fe0030d955a2e1e3d9400d0e4 Mon Sep 17 00:00:00 2001
+From c5673110a810fb78837a464cf72c2d3f5f0447d5 Mon Sep 17 00:00:00 2001
 From: annitya <annitya@users.noreply.github.com>
 Date: Sun, 18 Oct 2026 14:54:48 +0000
 Subject: [PATCH] wineusb: Discover device interface GUIDs from Microsoft OS
  descriptors
 
 ---
- dlls/wineusb.sys/unixlib.c | 235 +++++++++++++++++++++++++++++++++++++
+ dlls/wineusb.sys/unixlib.c | 259 +++++++++++++++++++++++++++++++++++++
  dlls/wineusb.sys/unixlib.h |  11 ++
  dlls/wineusb.sys/wineusb.c |  39 ++++++
- 3 files changed, 285 insertions(+)
+ 3 files changed, 309 insertions(+)
 
 diff --git a/dlls/wineusb.sys/unixlib.c b/dlls/wineusb.sys/unixlib.c
-index 6cfd710..c6f4c48 100644
+index 6cfd710..f097636 100644
 --- a/dlls/wineusb.sys/unixlib.c
 +++ b/dlls/wineusb.sys/unixlib.c
 @@ -37,6 +37,7 @@
@@ -22,7 +22,7 @@ index 6cfd710..c6f4c48 100644
  
  WINE_DEFAULT_DEBUG_CHANNEL(wineusb);
  
-@@ -106,6 +107,239 @@ static bool get_event(struct usb_event *event)
+@@ -106,6 +107,263 @@ static bool get_event(struct usb_event *event)
      return true;
  }
  
@@ -110,7 +110,7 @@ index 6cfd710..c6f4c48 100644
 +    add_interface_guids(params, data + 10 + name_length, value_length, get_u16(data + 4));
 +}
 +
-+static void parse_os20_set(const unsigned char *data, size_t length, unsigned int config_value,
++static void parse_os20_set(const unsigned char *data, size_t length, unsigned int config_index,
 +        bool composite, struct usb_get_interface_guids_params *params)
 +{
 +    size_t offset, config_end = length, function_end = 10;
@@ -137,7 +137,9 @@ index 6cfd710..c6f4c48 100644
 +            config_end = offset + subset_size;
 +            function_end = offset + size;
 +            function_interface = -1;
-+            config_matches = data[offset + 4] == config_value;
++            TRACE("MS OS 2.0 configuration subset %u, active configuration index %u.\n",
++                    data[offset + 4], config_index);
++            config_matches = data[offset + 4] == config_index;
 +        }
 +        else if (type == 2 && size >= 8) /* Function subset */
 +        {
@@ -157,7 +159,7 @@ index 6cfd710..c6f4c48 100644
 +    }
 +}
 +
-+static bool get_os20_interface_guids(libusb_device_handle *handle, unsigned int config_value,
++static bool get_os20_interface_guids(libusb_device_handle *handle, unsigned int config_index,
 +        bool composite, struct usb_get_interface_guids_params *params)
 +{
 +    static const unsigned char os20_uuid[16] =
@@ -169,7 +171,12 @@ index 6cfd710..c6f4c48 100644
 +    int ret;
 +    bool found = false;
 +
-+    if (libusb_get_bos_descriptor(handle, &bos)) return false;
++    ret = libusb_get_bos_descriptor(handle, &bos);
++    if (ret)
++    {
++        TRACE("MS OS 2.0 BOS query failed: %s.\n", libusb_strerror(ret));
++        return false;
++    }
 +    for (i = 0; i < bos->bNumDeviceCaps; ++i)
 +    {
 +        const struct libusb_bos_dev_capability_descriptor *cap = bos->dev_capability[i];
@@ -179,11 +186,13 @@ index 6cfd710..c6f4c48 100644
 +                memcmp(info + 1, os20_uuid, sizeof(os20_uuid))) continue;
 +        found = true;
 +        size = get_u16(info + 21);
++        TRACE("MS OS 2.0 platform capability: request %#x, descriptor length %u.\n",
++                info[23], size);
 +        if (size < 10 || !(data = malloc(size))) break;
 +        ret = libusb_control_transfer(handle, LIBUSB_ENDPOINT_IN | LIBUSB_REQUEST_TYPE_VENDOR |
 +                LIBUSB_RECIPIENT_DEVICE, info[23], 0, 7, data, size, 1000);
 +        if (ret == size)
-+            parse_os20_set(data, size, config_value, composite, params);
++            parse_os20_set(data, size, config_index, composite, params);
 +        else
 +            WARN("Failed to read Microsoft OS 2.0 descriptor set: %s.\n",
 +                    ret < 0 ? libusb_strerror(ret) : "short response");
@@ -241,18 +250,33 @@ index 6cfd710..c6f4c48 100644
 +static NTSTATUS usb_get_interface_guids(void *args)
 +{
 +    struct usb_get_interface_guids_params *params = args;
-+    struct libusb_config_descriptor *config;
++    struct libusb_config_descriptor *config, *candidate;
++    struct libusb_device_descriptor descriptor;
++    libusb_device *device = libusb_get_device(params->device->handle);
 +    libusb_device_handle *handle = params->device->handle;
-+    unsigned int config_value;
++    unsigned int config_value, config_index;
++    bool matches;
 +
 +    params->count = 0;
 +    if (params->interface_index < 0 || params->interface_index > 255) return STATUS_INVALID_PARAMETER;
-+    if (libusb_get_active_config_descriptor(libusb_get_device(handle), &config))
++    if (libusb_get_active_config_descriptor(device, &config))
 +        return STATUS_UNSUCCESSFUL;
 +    config_value = config->bConfigurationValue;
 +    libusb_free_config_descriptor(config);
++    if (libusb_get_device_descriptor(device, &descriptor)) return STATUS_UNSUCCESSFUL;
 +
-+    if (!get_os20_interface_guids(handle, config_value, !!params->device->parent, params))
++    /* MS OS 2.0 uses a zero-based configuration index, not the value passed to
++     * the USB SET_CONFIGURATION request. */
++    for (config_index = 0; config_index < descriptor.bNumConfigurations; ++config_index)
++    {
++        if (libusb_get_config_descriptor(device, config_index, &candidate)) continue;
++        matches = candidate->bConfigurationValue == config_value;
++        libusb_free_config_descriptor(candidate);
++        if (matches) break;
++    }
++    if (config_index == descriptor.bNumConfigurations) return STATUS_UNSUCCESSFUL;
++
++    if (!get_os20_interface_guids(handle, config_index, !!params->device->parent, params))
 +        get_os10_interface_guids(handle, params);
 +    TRACE("Found %u device interface GUIDs for USB interface %d.\n",
 +            params->count, params->interface_index);
@@ -262,7 +286,7 @@ index 6cfd710..c6f4c48 100644
  static void add_usb_device(libusb_device *libusb_device)
  {
      struct libusb_config_descriptor *config_desc;
-@@ -649,6 +883,7 @@ static NTSTATUS usb_destroy_device(void *args)
+@@ -649,6 +907,7 @@ static NTSTATUS usb_destroy_device(void *args)
  const unixlib_entry_t __wine_unix_call_funcs[] =
  {
  #define X(name) [unix_ ## name] = name
