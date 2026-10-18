@@ -90,11 +90,15 @@ source libraries; avoid patched app DLLs, private shims, and copied test modules
   found the Profiler but did not advance sync: writes completed while ten reads
   stayed pending. On exit, Wine cancelled all ten reads and released the USB
   interface; the next run after reconnect synced. This does not establish
-  whether the device or Wine retained bad state. WineUSB's traces for that run
-  landed in `arial-font-query.log`, because the driver started during a registry
-  query. The runner now restarts its dedicated Wine server before each app run
-  so driver traces land in `launcher.log`; verify whether this also avoids
-  future reconnects.
+  whether the device or Wine retained bad state. The same pattern recurred
+  after Rig Manager was forcibly stopped: the next run had zero successful
+  reads, though writes completed, then dropped the Profiler. Both the failed
+  and preceding successful runs had the same early USB control stalls; those
+  stalls are not the difference. The failed run exited normally and released
+  the interface (`rig-manager-logs/wine-20261018T182510Z-so71H3aL/`). Retry
+  without reconnecting first, then reconnect if needed, to test recovery.
+  The runner restarts its dedicated Wine server before each app run so driver
+  traces land in `launcher.log`.
 - **Rendering:** Patches 0019 and 0021 fixed knob flicker and a skipped
   ColorMatrix draw. At 192 DPI, Wine scales Rig Manager's 96 DPI bitmap surface
   to 192 DPI. The generic HALFTONE path took about 27 ms per large editor copy
@@ -132,10 +136,15 @@ source libraries; avoid patched app DLLs, private shims, and copied test modules
   `machine.config.default` beside that file. Replacing the retained Mono file
   in a disposable clone makes `ConfigurationManager` read `system`; a headless
   Rig Manager launch then sets system DPI awareness without an override.
-  A fresh repaired clone at `build/rigm-native-config-test-20261018` is ready
-  for a host GUI run to learn whether WinForms' own DPI setup fixes the upper
-  pane. The native .NET diagnostic installer now repairs this leftover.
-  Keep the override off for normal use until the GUI result is known.
+  A repaired clone at `build/rigm-native-config-test-20261018` restored the
+  upper library pane in a host GUI run, but its title
+  bar lacked the close button. The user forcibly stopped the app; exit 139
+  produced no new backtrace, and USB sync had completed. The saved Form1 state
+  was maximized with a slightly negative top/left position. A separate clone
+  at `build/rigm-native-window-test-20261018` starts unmaximized at (100,100)
+  and restored the X button and upper pane. Its first run did not complete USB
+  sync as described above. The native .NET diagnostic installer now repairs
+  the retained Mono config.
 - **Exit crash:** The same `+win` run exited 5 after a page fault in Rig Manager
   during nested WinHTTP data-available/read-complete callbacks. Its
   `C:\backtrace.txt` is preserved in the run log, and the launcher trace was
