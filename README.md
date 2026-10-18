@@ -58,6 +58,12 @@ The patches are ordered:
     workaround for the original `KemperControlLibrary.dll`.
 18. Apply DPI scaling after the drawing transform for Direct2D axis-aligned
     clips. This is an experimental rendering fix; the editor is still imperfect.
+19. Convert Direct2D path arcs to cubic Bézier geometry, including rotated
+    ellipses, sweep direction, large arcs, and radii adjustment. Previously
+    each arc was rendered as a straight line.
+20. Expand Direct2D stub logs with layer parameters and skipped image types to
+    identify the remaining rendering operations used by Rig Manager. This is
+    diagnostic and should be removed once those operations are implemented.
 
 Patch 17 names Rig Manager's window classes and still needs a generic design
 before upstream submission. Patch 3 now uses device-provided descriptors; it

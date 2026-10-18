@@ -26,9 +26,9 @@ source libraries; avoid patched app DLLs, private shims, and copied test modules
 - The user reports that Rig Manager's in-app updater completed installation
   and the updated app worked in the existing 192 DPI Proton prefix. This has
   not yet been verified on standalone Wine.
-- All 18 patches apply to upstream Wine 11.0 without conflicts. The patched
+- All 20 patches apply to upstream Wine 11.0 without conflicts. The patched
   Wine source completes a full x86_64/i386 GUI build and private install
-  inside the container; the current build reports `wine-11.0-18-gf8656a6`.
+  inside the container; the current build reports `wine-11.0-20-g4e94d05`.
   X11, Wayland, OpenGL, WineUSB, and 32-bit modules are present.
 - The container build bundles the Wine Mono 10.4.1 MSI with Wine's expected
   SHA-256 hash. A fresh container prefix installed Mono and then the original
@@ -103,10 +103,11 @@ source libraries; avoid patched app DLLs, private shims, and copied test modules
   showed no DXGI/WineD3D errors or failed Present call, but Wine Direct2D
   skipped 480 `PushLayer`/`PopLayer` pairs and 240 `DrawImage` calls for effect
   images. It also logged 144 unimplemented `AddArc` calls, 85 empty geometry
-  warnings, and two skipped `FillOpacityMask` calls. These are concrete missing
-  rendering features; their individual contribution to the flicker and delayed
-  redraw is not yet isolated. Next, implement and test generic Direct2D layer
-  and effect-image support, starting with the layer parameters used by the app.
+  warnings, and two skipped `FillOpacityMask` calls. Patch 0019 now converts
+  arcs to Bézier geometry; its Direct2D test passes in the container. Patch
+  0020 logs the layer settings and skipped image types. A host run is needed to
+  assess the visual effect and collect these details. Then implement generic
+  layer and image handling for the cases Rig Manager actually uses.
 - **Residual logs:** Missing view-preference tables were logged at launch in
   earlier runs that synced. The latest RunDLL screenshot points to prefix
   update instead. An old `Application.ExitInternal` exception has not recurred.

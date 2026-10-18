@@ -1,0 +1,202 @@
+From 05e198904553cd508921dddd187f40cb93e6a2df Mon Sep 17 00:00:00 2001
+From: Rig Manager contributors <rigm-wine@localhost>
+Date: Sun, 18 Oct 2026 15:47:57 +0000
+Subject: [PATCH] d2d1: Convert path arcs to Bezier geometry
+
+---
+ dlls/d2d1/geometry.c   | 89 ++++++++++++++++++++++++++++++++++++++++--
+ dlls/d2d1/tests/d2d1.c | 59 ++++++++++++++++++++++++++++
+ 2 files changed, 145 insertions(+), 3 deletions(-)
+
+diff --git a/dlls/d2d1/geometry.c b/dlls/d2d1/geometry.c
+index 633919a..e84fa08 100644
+--- a/dlls/d2d1/geometry.c
++++ b/dlls/d2d1/geometry.c
+@@ -3362,8 +3362,15 @@ static void STDMETHODCALLTYPE d2d_geometry_sink_AddQuadraticBeziers(ID2D1Geometr
+ static void STDMETHODCALLTYPE d2d_geometry_sink_AddArc(ID2D1GeometrySink *iface, const D2D1_ARC_SEGMENT *arc)
+ {
+     struct d2d_geometry *geometry = impl_from_ID2D1GeometrySink(iface);
++    struct d2d_figure *figure;
++    D2D1_BEZIER_SEGMENT bezier[4];
++    D2D1_POINT_2F start;
++    double rx, ry, phi, cos_phi, sin_phi, x, y, scale, factor, cx, cy;
++    double ux, uy, vx, vy, angle, sweep, step, alpha, t0, t1;
++    double p0x, p0y, p1x, p1y, d0x, d0y, d1x, d1y;
++    unsigned int count, i;
+ 
+-    FIXME("iface %p, arc %p stub!\n", iface, arc);
++    TRACE("iface %p, arc %p.\n", iface, arc);
+ 
+     if (geometry->u.path.state != D2D_GEOMETRY_STATE_FIGURE)
+     {
+@@ -3371,12 +3378,88 @@ static void STDMETHODCALLTYPE d2d_geometry_sink_AddArc(ID2D1GeometrySink *iface,
+         return;
+     }
+ 
+-    if (!d2d_figure_add_vertex(&geometry->u.path.figures[geometry->u.path.figure_count - 1], arc->point))
++    figure = &geometry->u.path.figures[geometry->u.path.figure_count - 1];
++    start = figure->vertices[figure->vertex_count - 1];
++    rx = fabs(arc->size.width);
++    ry = fabs(arc->size.height);
++
++    /* A zero radius turns the arc into a line. */
++    if (!rx || !ry || (start.x == arc->point.x && start.y == arc->point.y))
+     {
+-        ERR("Failed to add vertex.\n");
++        if (!d2d_figure_add_lines(figure, &arc->point, 1))
++            d2d_geometry_set_error(geometry, E_OUTOFMEMORY);
++        else
++            ++geometry->u.path.segment_count;
+         return;
+     }
+ 
++    /* Convert endpoint parameters to an ellipse centre, as in SVG arcs. */
++    phi = arc->rotationAngle * (M_PI / 180.0);
++    cos_phi = cos(phi);
++    sin_phi = sin(phi);
++    x = (start.x - (double)arc->point.x) * 0.5;
++    y = (start.y - (double)arc->point.y) * 0.5;
++    scale = cos_phi * x + sin_phi * y;
++    y = -sin_phi * x + cos_phi * y;
++    x = scale;
++    scale = x * x / (rx * rx) + y * y / (ry * ry);
++    if (scale > 1.0)
++    {
++        scale = sqrt(scale);
++        rx *= scale;
++        ry *= scale;
++    }
++
++    scale = rx * rx * y * y + ry * ry * x * x;
++    factor = sqrt(fmax(0.0, (rx * rx * ry * ry - scale) / scale));
++    if ((arc->arcSize == D2D1_ARC_SIZE_LARGE) == (arc->sweepDirection == D2D1_SWEEP_DIRECTION_CLOCKWISE))
++        factor = -factor;
++    cx = factor * rx * y / ry;
++    cy = -factor * ry * x / rx;
++    ux = (x - cx) / rx;
++    uy = (y - cy) / ry;
++    vx = (-x - cx) / rx;
++    vy = (-y - cy) / ry;
++    angle = atan2(uy, ux);
++    sweep = atan2(ux * vy - uy * vx, ux * vx + uy * vy);
++    if (arc->sweepDirection == D2D1_SWEEP_DIRECTION_CLOCKWISE && sweep < 0.0)
++        sweep += 2.0 * M_PI;
++    else if (arc->sweepDirection == D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE && sweep > 0.0)
++        sweep -= 2.0 * M_PI;
++
++    x = ((double)start.x + arc->point.x) * 0.5 + cos_phi * cx - sin_phi * cy;
++    y = ((double)start.y + arc->point.y) * 0.5 + sin_phi * cx + cos_phi * cy;
++    count = ceil(fabs(sweep) / (M_PI / 2.0));
++    count = min(max(count, 1u), ARRAY_SIZE(bezier));
++    step = sweep / count;
++    alpha = (4.0 / 3.0) * tan(step / 4.0);
++
++    for (i = 0; i < count; ++i)
++    {
++        t0 = angle + i * step;
++        t1 = t0 + step;
++        p0x = x + rx * cos_phi * cos(t0) - ry * sin_phi * sin(t0);
++        p0y = y + rx * sin_phi * cos(t0) + ry * cos_phi * sin(t0);
++        p1x = x + rx * cos_phi * cos(t1) - ry * sin_phi * sin(t1);
++        p1y = y + rx * sin_phi * cos(t1) + ry * cos_phi * sin(t1);
++        d0x = -rx * cos_phi * sin(t0) - ry * sin_phi * cos(t0);
++        d0y = -rx * sin_phi * sin(t0) + ry * cos_phi * cos(t0);
++        d1x = -rx * cos_phi * sin(t1) - ry * sin_phi * cos(t1);
++        d1y = -rx * sin_phi * sin(t1) + ry * cos_phi * cos(t1);
++        bezier[i].point1.x = p0x + alpha * d0x;
++        bezier[i].point1.y = p0y + alpha * d0y;
++        bezier[i].point2.x = p1x - alpha * d1x;
++        bezier[i].point2.y = p1y - alpha * d1y;
++        bezier[i].point3.x = p1x;
++        bezier[i].point3.y = p1y;
++    }
++    bezier[count - 1].point3 = arc->point;
++
++    if (!d2d_figure_add_beziers(figure, bezier, count))
++    {
++        d2d_geometry_set_error(geometry, E_OUTOFMEMORY);
++        return;
++    }
+     ++geometry->u.path.segment_count;
+ }
+ 
+diff --git a/dlls/d2d1/tests/d2d1.c b/dlls/d2d1/tests/d2d1.c
+index 65f4f93..3207f77 100644
+--- a/dlls/d2d1/tests/d2d1.c
++++ b/dlls/d2d1/tests/d2d1.c
+@@ -3562,6 +3562,64 @@ static void fill_geometry_sink_bezier(ID2D1GeometrySink *sink, unsigned int holl
+     ID2D1GeometrySink_EndFigure(sink, D2D1_FIGURE_END_CLOSED);
+ }
+ 
++static void test_path_geometry_arcs(BOOL d3d11)
++{
++    static const D2D1_SWEEP_DIRECTION directions[] =
++    {
++        D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE,
++    };
++    D2D1_ARC_SEGMENT arc = {{100.0f, 0.0f}, {50.0f, 50.0f}, 0.0f,
++            D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_ARC_SIZE_SMALL};
++    D2D1_POINT_2F start = {0.0f, 0.0f};
++    ID2D1PathGeometry *geometry;
++    ID2D1GeometrySink *sink;
++    ID2D1Factory *factory;
++    D2D1_RECT_F bounds;
++    UINT32 count;
++    HRESULT hr;
++    unsigned int i;
++
++    hr = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &IID_ID2D1Factory, NULL, (void **)&factory);
++    ok(hr == S_OK, "Got unexpected hr %#lx.\n", hr);
++    if (FAILED(hr)) return;
++
++    for (i = 0; i < ARRAY_SIZE(directions); ++i)
++    {
++        hr = ID2D1Factory_CreatePathGeometry(factory, &geometry);
++        ok(hr == S_OK, "Got unexpected hr %#lx.\n", hr);
++        if (FAILED(hr)) break;
++        hr = ID2D1PathGeometry_Open(geometry, &sink);
++        ok(hr == S_OK, "Got unexpected hr %#lx.\n", hr);
++        if (SUCCEEDED(hr))
++        {
++            arc.sweepDirection = directions[i];
++            ID2D1GeometrySink_BeginFigure(sink, start, D2D1_FIGURE_BEGIN_FILLED);
++            ID2D1GeometrySink_AddArc(sink, &arc);
++            ID2D1GeometrySink_EndFigure(sink, D2D1_FIGURE_END_OPEN);
++            hr = ID2D1GeometrySink_Close(sink);
++            ok(hr == S_OK, "Got unexpected hr %#lx.\n", hr);
++            ID2D1GeometrySink_Release(sink);
++            if (SUCCEEDED(hr))
++            {
++                hr = ID2D1PathGeometry_GetSegmentCount(geometry, &count);
++                ok(hr == S_OK && count == 1, "Got hr %#lx, segment count %u.\n", hr, count);
++                hr = ID2D1PathGeometry_GetBounds(geometry, NULL, &bounds);
++                ok(hr == S_OK, "Got unexpected hr %#lx.\n", hr);
++                ok(bounds.left > -0.1f && bounds.right < 100.1f,
++                        "Unexpected horizontal bounds %.3f, %.3f.\n", bounds.left, bounds.right);
++                if (i == 0)
++                    ok(bounds.top < -49.0f && bounds.bottom < 1.0f,
++                            "Unexpected clockwise bounds %.3f, %.3f.\n", bounds.top, bounds.bottom);
++                else
++                    ok(bounds.top > -1.0f && bounds.bottom > 49.0f,
++                            "Unexpected counterclockwise bounds %.3f, %.3f.\n", bounds.top, bounds.bottom);
++            }
++        }
++        ID2D1PathGeometry_Release(geometry);
++    }
++    ID2D1Factory_Release(factory);
++}
++
+ static void test_path_geometry(BOOL d3d11)
+ {
+     ID2D1TransformedGeometry *transformed_geometry;
+@@ -17592,6 +17650,7 @@ START_TEST(d2d1)
+     queue_test(test_linear_brush);
+     queue_test(test_radial_brush);
+     queue_test(test_path_geometry);
++    queue_test(test_path_geometry_arcs);
+     queue_d3d10_test(test_rectangle_geometry);
+     queue_d3d10_test(test_rounded_rectangle_geometry);
+     queue_test(test_bitmap_formats);
+-- 
+2.55.0
+

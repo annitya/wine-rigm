@@ -1,0 +1,64 @@
+From b6f3dae51696c7e7d0921c4337cb8fcaf57f61fe Mon Sep 17 00:00:00 2001
+From: Rig Manager contributors <rigm-wine@localhost>
+Date: Sun, 18 Oct 2026 15:48:01 +0000
+Subject: [PATCH] d2d1: Report missing layer and image operations in detail
+
+---
+ dlls/d2d1/device.c | 27 ++++++++++++++++++++++++---
+ 1 file changed, 24 insertions(+), 3 deletions(-)
+
+diff --git a/dlls/d2d1/device.c b/dlls/d2d1/device.c
+index 87a7f63..e79d3f9 100644
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -1768,7 +1768,9 @@ static void STDMETHODCALLTYPE d2d_device_context_PushLayer(ID2D1DeviceContext6 *
+ {
+     struct d2d_device_context *context = impl_from_ID2D1DeviceContext(iface);
+ 
+-    FIXME("iface %p, layer_parameters %p, layer %p stub!\n", iface, layer_parameters, layer);
++    FIXME("iface %p, bounds %s, mask %p, opacity %.8e, opacity brush %p, options %#x, layer %p stub!\n",
++            iface, debug_d2d_rect_f(&layer_parameters->contentBounds), layer_parameters->geometricMask,
++            layer_parameters->opacity, layer_parameters->opacityBrush, layer_parameters->layerOptions, layer);
+ 
+     if (context->target.type == D2D_TARGET_COMMAND_LIST)
+     {
+@@ -2646,7 +2648,24 @@ static void STDMETHODCALLTYPE d2d_device_context_DrawImage(ID2D1DeviceContext6 *
+         return;
+     }
+ 
+-    FIXME("Unhandled image %p.\n", image);
++    {
++        IUnknown *object;
++        if (SUCCEEDED(ID2D1Image_QueryInterface(image, &IID_ID2D1Effect, (void **)&object)))
++        {
++            FIXME("Unhandled effect image %p, target offset %s, image rect %s, composite mode %#x.\n",
++                    image, debug_d2d_point_2f(target_offset), debug_d2d_rect_f(image_rect), composite_mode);
++            IUnknown_Release(object);
++        }
++        else if (SUCCEEDED(ID2D1Image_QueryInterface(image, &IID_ID2D1CommandList, (void **)&object)))
++        {
++            FIXME("Unhandled command list image %p, target offset %s, image rect %s, composite mode %#x.\n",
++                    image, debug_d2d_point_2f(target_offset), debug_d2d_rect_f(image_rect), composite_mode);
++            IUnknown_Release(object);
++        }
++        else
++            FIXME("Unhandled image %p, target offset %s, image rect %s, composite mode %#x.\n",
++                    image, debug_d2d_point_2f(target_offset), debug_d2d_rect_f(image_rect), composite_mode);
++    }
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_device_context_DrawGdiMetafile(ID2D1DeviceContext6 *iface,
+@@ -2693,7 +2712,9 @@ static void STDMETHODCALLTYPE d2d_device_context_ID2D1DeviceContext_PushLayer(ID
+ {
+     struct d2d_device_context *context = impl_from_ID2D1DeviceContext(iface);
+ 
+-    FIXME("iface %p, layer_parameters %p, layer %p stub!\n", iface, layer_parameters, layer);
++    FIXME("iface %p, bounds %s, mask %p, opacity %.8e, opacity brush %p, options %#x, layer %p stub!\n",
++            iface, debug_d2d_rect_f(&layer_parameters->contentBounds), layer_parameters->geometricMask,
++            layer_parameters->opacity, layer_parameters->opacityBrush, layer_parameters->layerOptions, layer);
+ 
+     if (context->target.type == D2D_TARGET_COMMAND_LIST)
+         d2d_command_list_push_layer(context->target.command_list, context, layer_parameters, layer);
+-- 
+2.55.0
+
