@@ -133,6 +133,8 @@ The `--dpi 192` option matches the earlier high DPI prefix and persists in the
 standalone prefix; omit it on later runs. The runner restarts that prefix's Wine
 server before launch to isolate USB driver state and capture USB traces in the
 current run log.
+If Wine writes a new `C:\backtrace.txt` during the run, the runner also copies
+it into that run's log directory.
 
 For rendering comparisons, `--graphics-driver x11|wayland|auto` selects the
 Wine display driver. `--dpi-awareness system|permonitor|unaware|auto` overrides

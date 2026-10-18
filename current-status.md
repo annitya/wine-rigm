@@ -114,8 +114,17 @@ source libraries; avoid patched app DLLs, private shims, and copied test modules
   Per-monitor awareness also left the upper pane blank. Its paint trace
   (`rig-manager-logs/wine-20261018T174030Z-hJ6Fz8uL/`) shows the large upper
   containers being repainted, but only 33 distinct windows painted during the
-  run versus about 90 at the same stage of the earlier unaware run. Trace
-  child-window creation and placement before adopting an awareness override.
+  run versus about 90 at the same stage of the earlier unaware run.
+  The next `+win` run showed Rig Manager reparenting a WinForms tree view after
+  setting it to 12x0 pixels; a neighboring pane is also set to 0 height.
+  This explains the blank upper area, but not why the app chooses those sizes.
+  See `rig-manager-logs/wine-20261018T174350Z-AQrsCCx5/`. Keep the override
+  off for normal use while investigating a sharper DPI-unaware path.
+- **Exit crash:** The same `+win` run exited 5 after a page fault in Rig Manager
+  during nested WinHTTP data-available/read-complete callbacks. Its
+  `C:\backtrace.txt` is preserved in the run log, and the launcher trace was
+  copied to the prefix's `C:\` root. Earlier runs exited 0; the trigger and
+  relation to the window trace are not established.
 - **Residual logs:** Missing view-preference tables were logged at launch in
   earlier runs that synced. The latest RunDLL screenshot points to prefix
   update instead. An old `Application.ExitInternal` exception has not recurred.

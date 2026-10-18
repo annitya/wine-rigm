@@ -211,6 +211,12 @@ if [[ -n "$debug_log" ]]; then
     previous_debug_hash=$(sha256sum -- "$debug_log")
     previous_debug_hash=${previous_debug_hash%% *}
 fi
+backtrace="$prefix/drive_c/backtrace.txt"
+previous_backtrace_hash=
+if [[ -f "$backtrace" ]]; then
+    previous_backtrace_hash=$(sha256sum -- "$backtrace")
+    previous_backtrace_hash=${previous_backtrace_hash%% *}
+fi
 printf 'Starting Rig Manager...\n'
 # A registry query can leave wineusb.sys running with its output attached to
 # that query's log. Start the app with a fresh Wine server so USB activity and
@@ -234,5 +240,11 @@ for candidate in "$prefix"/drive_c/users/*/Documents/Kemper\ Amps/RigManager/Deb
         break
     fi
 done
+if [[ -f "$backtrace" ]]; then
+    current_backtrace_hash=$(sha256sum -- "$backtrace")
+    if [[ ${current_backtrace_hash%% *} != "$previous_backtrace_hash" ]]; then
+        cp -a -- "$backtrace" "$run_dir/backtrace.txt"
+    fi
+fi
 printf 'Rig Manager exit status: %s\nLogs: %s\n' "$app_status" "$run_dir"
 exit "$app_status"
