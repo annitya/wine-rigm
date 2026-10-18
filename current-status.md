@@ -152,7 +152,9 @@ source libraries; avoid patched app DLLs, private shims, and copied test modules
   at `build/rigm-native-window-test-20261018` starts unmaximized at (100,100)
   and restored the X button and upper pane. Its first run did not complete USB
   sync as described above. The native .NET diagnostic installer now repairs
-  the retained Mono config.
+  the retained Mono config. Recheck knob flicker and effect menu painting in
+  this repaired prefix with the runner's `--render-trace` option; earlier
+  screenshots and paint traces were from prefixes with broken DPI config.
 - **Exit crash:** The same `+win` run exited 5 after a page fault in Rig Manager
   during nested WinHTTP data-available/read-complete callbacks. Its
   `C:\backtrace.txt` is preserved in the run log, and the launcher trace was

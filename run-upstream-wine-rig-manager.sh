@@ -5,7 +5,7 @@ set -euo pipefail
 die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 usage() {
     cat <<'EOF'
-Usage: ./run-upstream-wine-rig-manager.sh [--installer FILE] [--prefix DIR] [--dpi NUMBER] [--dpi-awareness unaware|system|permonitor|auto] [--graphics-driver x11|wayland|auto] [--install-only]
+Usage: ./run-upstream-wine-rig-manager.sh [--installer FILE] [--prefix DIR] [--dpi NUMBER] [--dpi-awareness unaware|system|permonitor|auto] [--graphics-driver x11|wayland|auto] [--render-trace] [--install-only]
 
 Runs the Wine build made by build-upstream-wine.sh. The default prefix is a
 new private build/rigm-vanilla-prefix; no Proton launcher or compatdata is used.
@@ -15,6 +15,8 @@ RIGM_BUILD_DIR overrides the build root. RIGM_WINEDEBUG overrides logging.
 remove the override. This setting persists; it does not modify the app.
 --graphics-driver chooses Wine's display driver for this prefix. Use auto to
 restore Wine's default order. The setting persists until changed again.
+--render-trace logs paint and presentation order plus Direct2D warnings. It
+only affects this run; RIGM_WINEDEBUG can still override the trace channels.
 EOF
 }
 
@@ -31,6 +33,7 @@ install_only=0
 dpi=
 dpi_awareness=
 graphics_driver=
+render_trace=0
 while (( $# )); do
     case $1 in
         --installer) (( $# >= 2 )) || die "--installer needs a file"; installer=$2; shift 2 ;;
@@ -38,6 +41,7 @@ while (( $# )); do
         --dpi) (( $# >= 2 )) || die "--dpi needs a number"; dpi=$2; shift 2 ;;
         --dpi-awareness) (( $# >= 2 )) || die "--dpi-awareness needs unaware, system, permonitor, or auto"; dpi_awareness=$2; shift 2 ;;
         --graphics-driver) (( $# >= 2 )) || die "--graphics-driver needs x11, wayland, or auto"; graphics_driver=$2; shift 2 ;;
+        --render-trace) render_trace=1; shift ;;
         --install-only) install_only=1; shift ;;
         --help|-h) usage; exit 0 ;;
         *) usage >&2; die "Unknown argument: $1" ;;
@@ -74,7 +78,12 @@ run_dir=$(mktemp -d -- "$start_dir/rig-manager-logs/wine-$(date -u +%Y%m%dT%H%M%
 export WINEPREFIX="$prefix" WINEARCH=win64 WINESERVER="$wineserver"
 export PATH="$wine_dir/bin:$PATH"
 unset STEAM_COMPAT_DATA_PATH STEAM_COMPAT_CLIENT_INSTALL_PATH PROTON_LOG PROTON_LOG_DIR PROTON_USE_XALIA WINEDLLOVERRIDES WINELOADER
-export WINEDEBUG=${RIGM_WINEDEBUG:--all,+timestamp,+pid,+tid,+seh,+winusb,+wineusb,+mscoree,+loaddll}
+if (( render_trace )); then
+    default_winedebug='-all,+timestamp,+pid,+tid,+seh,+d2dpaint,fixme+d2d1,warn+d2d1,err+d2d1,warn+dxgi,err+dxgi,warn+wined3d,err+wined3d'
+else
+    default_winedebug='-all,+timestamp,+pid,+tid,+seh,+winusb,+wineusb,+mscoree,+loaddll'
+fi
+export WINEDEBUG=${RIGM_WINEDEBUG:-$default_winedebug}
 
 printf 'Wine: %s\nPrefix: %s\nLogs: %s\n' "$wine_dir" "$prefix" "$run_dir"
 printf 'WINEDEBUG=%s\nWINE_D3D_CONFIG=%s\nDISPLAY=%s\nWAYLAND_DISPLAY=%s\n' \
