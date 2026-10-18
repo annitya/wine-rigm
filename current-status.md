@@ -95,59 +95,19 @@ source libraries; avoid patched app DLLs, private shims, and copied test modules
   query. The runner now restarts its dedicated Wine server before each app run
   so driver traces land in `launcher.log`; verify whether this also avoids
   future reconnects.
-- **Rendering:** At 192 DPI, the lower editor is slow and sometimes shows the
-  previous state after an effect or preset switch. Patch 0019 implemented
-  Direct2D path arcs and removed the knob flicker. Patch 0021 now draws the
-  ColorMatrix effect that Wine skipped. The next host run still showed a white
-  area over much of the rig list and tree after knob interaction
-  (`after-bottom-interaction.png`); the editor remains one step behind. The run
-  exited 0, synced, and had no skipped ColorMatrix draws or graphics errors.
-  It still logged 44 skipped layer pairs with small geometric masks, 8 skipped
-  opacity mask draws, and 738 empty geometry warnings
-  (`rig-manager-logs/wine-20261018T162625Z-cQlrBkzJ/`). Those small masks do
-  not explain the large white area by themselves. Patch 0022 adds targeted
-  `d2dpaint` traces for Direct2D surface presentation and Win32 paint order.
-  A host run on patch 0022 (`rig-manager-logs/wine-20261018T163516Z-vL8adW1k/`)
-  showed 16,222 invalidations of the 1915x96 effect icon strip and 4,813 of
-  the 1917x414 lower editor, with only dozens of actual paints. The first
-  burst lasted about six seconds before either control painted. Direct2D
-  drawing during paint took only a few milliseconds and used bitmap targets;
-  Wine's Direct2D window/DC present functions were not called. The user says
-  the lower editor eventually updates after several seconds, while the effect
-  selector stays stale. Patch 0023 traces DXGI surface DC access and large GDI
-  copies to find how the bitmap reaches the window. The next host run
-  (`rig-manager-logs/wine-20261018T164615Z-H402sMgj/`) reproduced the lag.
-  It made no DXGI `GetDC` calls; GDI copies after Direct2D paints succeeded
-  within milliseconds. The icon strip received 8,518 invalidations using only
-  160 distinct rectangles, and the lower editor received 2,614 using 148.
-  Patch 0025 measured the next reproduced run
-  (`rig-manager-logs/wine-20261018T165334Z-MPL1syn1/`): all 7,434 icon
-  invalidations spent about 20 ms in Wine's redraw call, and all 2,687 editor
-  invalidations spent about 8 ms. The repeated redraw requests themselves do
-  not account for the seconds of delay. During the slow interval, the app
-  repeatedly copied large 1920x424 logical bitmaps into 3840x848 physical
-  destinations about 35 times per second. Patch 0026 measured these copies in
-  `rig-manager-logs/wine-20261018T165816Z-h5hmnYTD/`: 190 editor-area copies
-  took 5.15 seconds total, averaging 27 ms each; during the slowest seconds,
-  bitmap copies occupied roughly 90-98% of the main thread. The expensive
-  copies were first seen in Wine's X11 presentation path. The runner has a reversible
-  `--graphics-driver wayland|x11|auto` option to test whether Wine's Wayland
-  presentation avoids this bottleneck. The Wayland test selected
-  `winewayland.drv`; the editor no longer lagged behind but parts of the GUI
-  disappeared for seconds (`disappear.png`). The same 190 large copies still
-  took about 5.1 seconds in the shared GDI path, so X11 presentation was not
-  the only cause. See `rig-manager-logs/wine-20261018T170729Z-QmQkNHVz/`.
-  Patch 0027 measured the next host run
-  (`rig-manager-logs/wine-20261018T171451Z-4XUjhEEZ/`): image read and first
-  write took negligible time, but the first write returned
-  `ERROR_TRANSFORM_NOT_SUPPORTED` for 2x scaling. Wine then used its generic
-  software HALFTONE scaler, which consumed roughly 27 ms per editor copy.
-  Patch 0028 adds a 32-bit exact-2x bilinear path that preserves the existing
-  filter's rounding. Its arithmetic matched the existing calculation for all
-  65,536 input byte pairs and 20,736 pixels of varied small images. Host
-  performance and visual correctness still need testing.
-  The `slow.png` screenshot mentioned by the user was not present in the
-  workspace at inspection time.
+- **Rendering:** Patches 0019 and 0021 fixed knob flicker and a skipped
+  ColorMatrix draw. At 192 DPI, Wine scales Rig Manager's 96 DPI bitmap surface
+  to 192 DPI. The generic HALFTONE path took about 27 ms per large editor copy
+  on both X11 and Wayland, causing multi-second lag. Patch 0028 adds an exact
+  2x 32-bit bilinear path with the same rounding; the latest Wayland run
+  (`rig-manager-logs/wine-20261018T172347Z-nVr62ues/`) used it and showed
+  roughly 2 ms for a 1920x416 logical copy. The user confirms the GUI is
+  faster, but the effect menu strip sometimes disappears, knob right-click
+  fails, and text is blurry. The remaining display/input symptoms may be
+  driver-specific; compare X11 with patch 0028 before attributing them to
+  Wayland. The runner can select `--graphics-driver x11|wayland|auto` and now
+  supports a reversible per-executable `--dpi-awareness` override to test
+  native DPI drawing without changing Rig Manager's files.
 - **Residual logs:** Missing view-preference tables were logged at launch in
   earlier runs that synced. The latest RunDLL screenshot points to prefix
   update instead. An old `Application.ExitInternal` exception has not recurred.

@@ -134,6 +134,11 @@ standalone prefix; omit it on later runs. The runner restarts that prefix's Wine
 server before launch to isolate USB driver state and capture USB traces in the
 current run log.
 
+For rendering comparisons, `--graphics-driver x11|wayland|auto` selects the
+Wine display driver. `--dpi-awareness system|permonitor|unaware|auto` overrides
+the app's DPI awareness through the Wine prefix registry, without changing its
+files. `auto` removes that override. Both settings persist in the prefix.
+
 To apply the patches by hand from a clean checkout of the earlier CachyOS Wine
 base commit or upstream Wine 11.0:
 

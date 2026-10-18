@@ -5,12 +5,14 @@ set -euo pipefail
 die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 usage() {
     cat <<'EOF'
-Usage: ./run-upstream-wine-rig-manager.sh [--installer FILE] [--prefix DIR] [--dpi NUMBER] [--graphics-driver x11|wayland|auto] [--install-only]
+Usage: ./run-upstream-wine-rig-manager.sh [--installer FILE] [--prefix DIR] [--dpi NUMBER] [--dpi-awareness unaware|system|permonitor|auto] [--graphics-driver x11|wayland|auto] [--install-only]
 
 Runs the Wine build made by build-upstream-wine.sh. The default prefix is a
 new private build/rigm-vanilla-prefix; no Proton launcher or compatdata is used.
 RIGM_BUILD_DIR overrides the build root. RIGM_WINEDEBUG overrides logging.
 --dpi sets this prefix's display DPI (96-480), as in winecfg. The setting persists.
+--dpi-awareness sets Rig Manager's Wine DPI awareness override. Use auto to
+remove the override. This setting persists; it does not modify the app.
 --graphics-driver chooses Wine's display driver for this prefix. Use auto to
 restore Wine's default order. The setting persists until changed again.
 EOF
@@ -27,12 +29,14 @@ prefix=
 installer=
 install_only=0
 dpi=
+dpi_awareness=
 graphics_driver=
 while (( $# )); do
     case $1 in
         --installer) (( $# >= 2 )) || die "--installer needs a file"; installer=$2; shift 2 ;;
         --prefix) (( $# >= 2 )) || die "--prefix needs a directory"; prefix=$2; shift 2 ;;
         --dpi) (( $# >= 2 )) || die "--dpi needs a number"; dpi=$2; shift 2 ;;
+        --dpi-awareness) (( $# >= 2 )) || die "--dpi-awareness needs unaware, system, permonitor, or auto"; dpi_awareness=$2; shift 2 ;;
         --graphics-driver) (( $# >= 2 )) || die "--graphics-driver needs x11, wayland, or auto"; graphics_driver=$2; shift 2 ;;
         --install-only) install_only=1; shift ;;
         --help|-h) usage; exit 0 ;;
@@ -42,6 +46,11 @@ done
 if [[ -n "$graphics_driver" ]]; then
     [[ "$graphics_driver" == x11 || "$graphics_driver" == wayland || "$graphics_driver" == auto ]] ||
         die "Graphics driver must be x11, wayland, or auto"
+fi
+if [[ -n "$dpi_awareness" ]]; then
+    [[ "$dpi_awareness" == unaware || "$dpi_awareness" == system ||
+       "$dpi_awareness" == permonitor || "$dpi_awareness" == auto ]] ||
+        die "DPI awareness must be unaware, system, permonitor, or auto"
 fi
 if [[ -n "$dpi" ]]; then
     [[ "$dpi" =~ ^[0-9]+$ ]] || die "DPI must be a number from 96 to 480"
@@ -120,6 +129,28 @@ if [[ -n "$dpi" ]]; then
         /t REG_DWORD /d "$((10#$dpi))" /f > "$run_dir/dpi-set.log" 2>&1 ||
         die "Could not set $dpi DPI; inspect $run_dir/dpi-set.log"
     printf 'Wine prefix DPI: %s\n' "$dpi"
+fi
+if [[ -n "$dpi_awareness" ]]; then
+    # Wine's user32 reads this Image File Execution Options value before the
+    # executable manifest. 0/1/2 select unaware/system/per-monitor awareness.
+    awareness_key='HKLM\Software\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\Rig Manager.exe'
+    case $dpi_awareness in
+        unaware) awareness_value=0 ;;
+        system) awareness_value=1 ;;
+        permonitor) awareness_value=2 ;;
+        auto) awareness_value= ;;
+    esac
+    if [[ -n "$awareness_value" ]]; then
+        WINEDEBUG=-all "$wine" reg add "$awareness_key" /v dpiAwareness /t REG_DWORD \
+            /d "$awareness_value" /f > "$run_dir/dpi-awareness-set.log" 2>&1 ||
+            die "Could not set $dpi_awareness DPI awareness; inspect $run_dir/dpi-awareness-set.log"
+    elif WINEDEBUG=-all "$wine" reg query "$awareness_key" /v dpiAwareness \
+            > "$run_dir/dpi-awareness-query.log" 2>&1; then
+        WINEDEBUG=-all "$wine" reg delete "$awareness_key" /v dpiAwareness /f \
+            > "$run_dir/dpi-awareness-set.log" 2>&1 ||
+            die "Could not remove DPI awareness override; inspect $run_dir/dpi-awareness-set.log"
+    fi
+    printf 'Rig Manager DPI awareness: %s\n' "$dpi_awareness"
 fi
 if [[ -n "$graphics_driver" ]]; then
     driver_key='HKCU\Software\Wine\Drivers'
