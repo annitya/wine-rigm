@@ -100,6 +100,8 @@ source libraries; avoid patched app DLLs, private shims, and copied test modules
   and completed six writes, but none of its ten pending reads received data.
   Reconnecting the Kemper before the next run restored reads and completed sync
   (`wine-20261018T183258Z-BY8zWQ4A/`, `wine-20261018T183333Z-UeYAo972/`).
+  Both the failed and successful runs abort ten outstanding reads and release
+  interface 0 on normal exit, with no cleanup error visible in the Wine trace.
   Test whether a USB port reset restores sync without unplugging using the
   serial-matched `tools/usb-port-reset.py` probe; do not add an unconditional
   device reset to Wine based on this evidence alone. The
