@@ -1,0 +1,47 @@
+From b5d0e747c7fa8996feb4bbe268ac66697e1c3da5 Mon Sep 17 00:00:00 2001
+From: annitya <annitya@users.noreply.github.com>
+Date: Sun, 18 Oct 2026 16:52:12 +0000
+Subject: [PATCH] win32u: Time paint invalidation calls for diagnostics
+
+---
+ dlls/win32u/dce.c | 14 +++++++++++++-
+ 1 file changed, 13 insertions(+), 1 deletion(-)
+
+diff --git a/dlls/win32u/dce.c b/dlls/win32u/dce.c
+index 49f0219..137d171 100644
+--- a/dlls/win32u/dce.c
++++ b/dlls/win32u/dce.c
+@@ -1997,17 +1997,29 @@ BOOL WINAPI NtUserInvalidateRgn( HWND hwnd, HRGN hrgn, BOOL erase )
+ BOOL WINAPI NtUserInvalidateRect( HWND hwnd, const RECT *rect, BOOL erase )
+ {
+     UINT flags = RDW_INVALIDATE | (erase ? RDW_ERASE : 0);
++    LARGE_INTEGER start, end, freq;
++    BOOL measure = TRACE_ON(d2dpaint);
++    BOOL ret;
+ 
+     TRACE_(d2dpaint)("invalidate hwnd %p rect %s erase %u.\n",
+             hwnd, rect ? wine_dbgstr_rect(rect) : "(all)", erase);
+ 
++    if (measure) NtQueryPerformanceCounter( &start, &freq );
++
+     if (!hwnd)
+     {
+         flags = RDW_ALLCHILDREN | RDW_INVALIDATE | RDW_FRAME | RDW_ERASE | RDW_ERASENOW;
+         rect = NULL;
+     }
+ 
+-    return NtUserRedrawWindow( hwnd, rect, 0, flags );
++    ret = NtUserRedrawWindow( hwnd, rect, 0, flags );
++    if (measure)
++    {
++        NtQueryPerformanceCounter( &end, NULL );
++        TRACE_(d2dpaint)("invalidate done hwnd %p elapsed %lld us result %u.\n",
++                hwnd, (long long)((end.QuadPart - start.QuadPart) * 1000000 / freq.QuadPart), ret);
++    }
++    return ret;
+ }
+ 
+ /***********************************************************************
+-- 
+2.55.0
+

@@ -113,7 +113,13 @@ source libraries; avoid patched app DLLs, private shims, and copied test modules
   Wine's Direct2D window/DC present functions were not called. The user says
   the lower editor eventually updates after several seconds, while the effect
   selector stays stale. Patch 0023 traces DXGI surface DC access and large GDI
-  copies to find how the bitmap reaches the window. The `slow.png` screenshot
+  copies to find how the bitmap reaches the window. The next host run
+  (`rig-manager-logs/wine-20261018T164615Z-H402sMgj/`) reproduced the lag.
+  It made no DXGI `GetDC` calls; GDI copies after Direct2D paints succeeded
+  within milliseconds. The icon strip received 8,518 invalidations using only
+  160 distinct rectangles, and the lower editor received 2,614 using 148.
+  Patch 0025 times each invalidation so the next run can separate Wine's
+  redraw-request cost from application layout work. The `slow.png` screenshot
   mentioned by the user was not present in the workspace at inspection time.
 - **Residual logs:** Missing view-preference tables were logged at launch in
   earlier runs that synced. The latest RunDLL screenshot points to prefix
