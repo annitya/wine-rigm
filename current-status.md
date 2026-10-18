@@ -28,7 +28,7 @@ source libraries; avoid patched app DLLs, private shims, and copied test modules
   not yet been verified on standalone Wine.
 - All 20 patches apply to upstream Wine 11.0 without conflicts. The patched
   Wine source completes a full x86_64/i386 GUI build and private install
-  inside the container; the current build reports `wine-11.0-20-g4e94d05`.
+  inside the container; the current build reports `wine-11.0-20-g12d4b39`.
   X11, Wayland, OpenGL, WineUSB, and 32-bit modules are present.
 - The container build bundles the Wine Mono 10.4.1 MSI with Wine's expected
   SHA-256 hash. A fresh container prefix installed Mono and then the original
@@ -104,10 +104,17 @@ source libraries; avoid patched app DLLs, private shims, and copied test modules
   skipped 480 `PushLayer`/`PopLayer` pairs and 240 `DrawImage` calls for effect
   images. It also logged 144 unimplemented `AddArc` calls, 85 empty geometry
   warnings, and two skipped `FillOpacityMask` calls. Patch 0019 now converts
-  arcs to Bézier geometry; its Direct2D test passes in the container. Patch
-  0020 logs the layer settings and skipped image types. A host run is needed to
-  assess the visual effect and collect these details. Then implement generic
-  layer and image handling for the cases Rig Manager actually uses.
+  arcs to Bézier geometry; its Direct2D test passes in the container. On the
+  next host run, the user reported knob flicker gone but the lower editor
+  sometimes showed the previous state, and `white.png` showed a blank rectangle
+  over the rig list. That run logged 620 masked layer pairs and 257 skipped
+  effect-image draws (`rig-manager-logs/wine-20261018T155648Z-DvsT5TF5/`).
+  All layer calls had a geometric mask, full content bounds, and unit opacity;
+  all skipped image draws used one effect object. Patch 0020 now also logs mask
+  bounds, effect class and input type. The app's `rigeditor.dll` references
+  ColorMatrix and GammaTransfer, but the active effect needs a host trace to
+  identify it. Implement the active effect and masked layer behavior, then
+  test whether the white rectangle is related to the same drawing path.
 - **Residual logs:** Missing view-preference tables were logged at launch in
   earlier runs that synced. The latest RunDLL screenshot points to prefix
   update instead. An old `Application.ExitInternal` exception has not recurred.

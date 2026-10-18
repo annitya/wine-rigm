@@ -1,28 +1,36 @@
-From b6f3dae51696c7e7d0921c4337cb8fcaf57f61fe Mon Sep 17 00:00:00 2001
+From 9a7043cd1c97ff9da790893ba4aab4c6e2cb792f Mon Sep 17 00:00:00 2001
 From: Rig Manager contributors <rigm-wine@localhost>
 Date: Sun, 18 Oct 2026 15:48:01 +0000
 Subject: [PATCH] d2d1: Report missing layer and image operations in detail
 
 ---
- dlls/d2d1/device.c | 27 ++++++++++++++++++++++++---
- 1 file changed, 24 insertions(+), 3 deletions(-)
+ dlls/d2d1/device.c | 69 ++++++++++++++++++++++++++++++++++++++++++++--
+ 1 file changed, 66 insertions(+), 3 deletions(-)
 
 diff --git a/dlls/d2d1/device.c b/dlls/d2d1/device.c
-index 87a7f63..e79d3f9 100644
+index 87a7f63..a20c623 100644
 --- a/dlls/d2d1/device.c
 +++ b/dlls/d2d1/device.c
-@@ -1768,7 +1768,9 @@ static void STDMETHODCALLTYPE d2d_device_context_PushLayer(ID2D1DeviceContext6 *
+@@ -1767,8 +1767,17 @@ static void STDMETHODCALLTYPE d2d_device_context_PushLayer(ID2D1DeviceContext6 *
+         const D2D1_LAYER_PARAMETERS *layer_parameters, ID2D1Layer *layer)
  {
      struct d2d_device_context *context = impl_from_ID2D1DeviceContext(iface);
++    D2D1_RECT_F mask_bounds;
++    HRESULT hr = E_INVALIDARG;
  
 -    FIXME("iface %p, layer_parameters %p, layer %p stub!\n", iface, layer_parameters, layer);
-+    FIXME("iface %p, bounds %s, mask %p, opacity %.8e, opacity brush %p, options %#x, layer %p stub!\n",
++    if (layer_parameters->geometricMask)
++        hr = ID2D1Geometry_GetBounds(layer_parameters->geometricMask,
++                &layer_parameters->maskTransform, &mask_bounds);
++
++    FIXME("iface %p, bounds %s, mask %p, mask bounds %s (hr %#lx), opacity %.8e, opacity brush %p, options %#x, layer %p stub!\n",
 +            iface, debug_d2d_rect_f(&layer_parameters->contentBounds), layer_parameters->geometricMask,
++            SUCCEEDED(hr) ? debug_d2d_rect_f(&mask_bounds) : "(unknown)", hr,
 +            layer_parameters->opacity, layer_parameters->opacityBrush, layer_parameters->layerOptions, layer);
  
      if (context->target.type == D2D_TARGET_COMMAND_LIST)
      {
-@@ -2646,7 +2648,24 @@ static void STDMETHODCALLTYPE d2d_device_context_DrawImage(ID2D1DeviceContext6 *
+@@ -2646,7 +2655,52 @@ static void STDMETHODCALLTYPE d2d_device_context_DrawImage(ID2D1DeviceContext6 *
          return;
      }
  
@@ -31,8 +39,36 @@ index 87a7f63..e79d3f9 100644
 +        IUnknown *object;
 +        if (SUCCEEDED(ID2D1Image_QueryInterface(image, &IID_ID2D1Effect, (void **)&object)))
 +        {
-+            FIXME("Unhandled effect image %p, target offset %s, image rect %s, composite mode %#x.\n",
-+                    image, debug_d2d_point_2f(target_offset), debug_d2d_rect_f(image_rect), composite_mode);
++            ID2D1Effect *effect = (ID2D1Effect *)object;
++            ID2D1Image *input = NULL;
++            const char *input_type = "none";
++            GUID clsid = {0};
++            UINT32 input_count = ID2D1Effect_GetInputCount(effect);
++
++            ID2D1Effect_GetValue(effect, D2D1_PROPERTY_CLSID, D2D1_PROPERTY_TYPE_CLSID,
++                    (BYTE *)&clsid, sizeof(clsid));
++            if (input_count)
++            {
++                ID2D1Effect_GetInput(effect, 0, &input);
++                if (input)
++                {
++                    IUnknown *input_object;
++                    input_type = "other";
++                    if (SUCCEEDED(ID2D1Image_QueryInterface(input, &IID_ID2D1Bitmap, (void **)&input_object)))
++                        input_type = "bitmap";
++                    else if (SUCCEEDED(ID2D1Image_QueryInterface(input, &IID_ID2D1CommandList, (void **)&input_object)))
++                        input_type = "command list";
++                    else if (SUCCEEDED(ID2D1Image_QueryInterface(input, &IID_ID2D1Effect, (void **)&input_object)))
++                        input_type = "effect";
++                    else
++                        input_object = NULL;
++                    if (input_object) IUnknown_Release(input_object);
++                }
++            }
++            FIXME("Unhandled effect image %p, CLSID %s, input 0 %p (%s), input count %u, target offset %s, image rect %s, composite mode %#x.\n",
++                    image, debugstr_guid(&clsid), input, input_type, input_count,
++                    debug_d2d_point_2f(target_offset), debug_d2d_rect_f(image_rect), composite_mode);
++            if (input) ID2D1Image_Release(input);
 +            IUnknown_Release(object);
 +        }
 +        else if (SUCCEEDED(ID2D1Image_QueryInterface(image, &IID_ID2D1CommandList, (void **)&object)))
@@ -48,13 +84,21 @@ index 87a7f63..e79d3f9 100644
  }
  
  static void STDMETHODCALLTYPE d2d_device_context_DrawGdiMetafile(ID2D1DeviceContext6 *iface,
-@@ -2693,7 +2712,9 @@ static void STDMETHODCALLTYPE d2d_device_context_ID2D1DeviceContext_PushLayer(ID
+@@ -2692,8 +2746,17 @@ static void STDMETHODCALLTYPE d2d_device_context_ID2D1DeviceContext_PushLayer(ID
+         const D2D1_LAYER_PARAMETERS1 *layer_parameters, ID2D1Layer *layer)
  {
      struct d2d_device_context *context = impl_from_ID2D1DeviceContext(iface);
++    D2D1_RECT_F mask_bounds;
++    HRESULT hr = E_INVALIDARG;
++
++    if (layer_parameters->geometricMask)
++        hr = ID2D1Geometry_GetBounds(layer_parameters->geometricMask,
++                &layer_parameters->maskTransform, &mask_bounds);
  
 -    FIXME("iface %p, layer_parameters %p, layer %p stub!\n", iface, layer_parameters, layer);
-+    FIXME("iface %p, bounds %s, mask %p, opacity %.8e, opacity brush %p, options %#x, layer %p stub!\n",
++    FIXME("iface %p, bounds %s, mask %p, mask bounds %s (hr %#lx), opacity %.8e, opacity brush %p, options %#x, layer %p stub!\n",
 +            iface, debug_d2d_rect_f(&layer_parameters->contentBounds), layer_parameters->geometricMask,
++            SUCCEEDED(hr) ? debug_d2d_rect_f(&mask_bounds) : "(unknown)", hr,
 +            layer_parameters->opacity, layer_parameters->opacityBrush, layer_parameters->layerOptions, layer);
  
      if (context->target.type == D2D_TARGET_COMMAND_LIST)
