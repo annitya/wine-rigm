@@ -1,0 +1,68 @@
+From 76c613066786bb422564d1d291314fe43575c7cb Mon Sep 17 00:00:00 2001
+From: annitya <annitya@users.noreply.github.com>
+Date: Sun, 18 Oct 2026 17:11:20 +0000
+Subject: [PATCH] win32u: Trace GDI bitmap fallback stages
+
+---
+ dlls/win32u/bitblt.c | 26 ++++++++++++++++++++++++--
+ 1 file changed, 24 insertions(+), 2 deletions(-)
+
+diff --git a/dlls/win32u/bitblt.c b/dlls/win32u/bitblt.c
+index 7335231..b97aaeb 100644
+--- a/dlls/win32u/bitblt.c
++++ b/dlls/win32u/bitblt.c
+@@ -279,20 +279,32 @@ BOOL nulldrv_StretchBlt( PHYSDEV dst_dev, struct bitblt_coords *dst,
+                          PHYSDEV src_dev, struct bitblt_coords *src, DWORD rop )
+ {
+     DC *dc_src = get_physdev_dc( src_dev ), *dc_dst = get_nulldrv_dc( dst_dev );
++    BOOL measure = TRACE_ON(d2dpaint) && abs(dst->width) >= 100 && abs(dst->height) >= 50;
++    LARGE_INTEGER start, after_get, after_put, after_final, freq;
+     char src_buffer[FIELD_OFFSET( BITMAPINFO, bmiColors[256] )];
+     char dst_buffer[FIELD_OFFSET( BITMAPINFO, bmiColors[256] )];
+     BITMAPINFO *src_info = (BITMAPINFO *)src_buffer;
+     BITMAPINFO *dst_info = (BITMAPINFO *)dst_buffer;
+-    DWORD err;
++    DWORD err, first_put_err;
+     struct gdi_image_bits bits;
+ 
++    if (measure) NtQueryPerformanceCounter( &start, &freq );
+     src_dev = GET_DC_PHYSDEV( dc_src, pGetImage );
+-    if (src_dev->funcs->pGetImage( src_dev, src_info, &bits, src ))
++    err = src_dev->funcs->pGetImage( src_dev, src_info, &bits, src );
++    if (measure) NtQueryPerformanceCounter( &after_get, NULL );
++    if (err)
++    {
++        if (measure)
++            TRACE_(d2dpaint)("fallback blit get image failed %u after %lld us.\n", err,
++                    (long long)((after_get.QuadPart - start.QuadPart) * 1000000 / freq.QuadPart));
+         return FALSE;
++    }
+ 
+     dst_dev = GET_DC_PHYSDEV( dc_dst, pPutImage );
+     copy_bitmapinfo( dst_info, src_info );
+     err = dst_dev->funcs->pPutImage( dst_dev, 0, dst_info, &bits, src, dst, rop );
++    first_put_err = err;
++    if (measure) NtQueryPerformanceCounter( &after_put, NULL );
+     if (err == ERROR_BAD_FORMAT)
+     {
+         DWORD dst_colors = dst_info->bmiHeader.biClrUsed;
+@@ -323,6 +335,16 @@ BOOL nulldrv_StretchBlt( PHYSDEV dst_dev, struct bitblt_coords *dst,
+     }
+ 
+     if (bits.free) bits.free( &bits );
++    if (measure)
++    {
++        NtQueryPerformanceCounter( &after_final, NULL );
++        TRACE_(d2dpaint)("fallback blit %dx%d to %dx%d bpp %u first status %u final status %u get %lld us put %lld us retry %lld us.\n",
++                src->width, src->height, dst->width, dst->height, src_info->bmiHeader.biBitCount,
++                first_put_err, err,
++                (long long)((after_get.QuadPart - start.QuadPart) * 1000000 / freq.QuadPart),
++                (long long)((after_put.QuadPart - after_get.QuadPart) * 1000000 / freq.QuadPart),
++                (long long)((after_final.QuadPart - after_put.QuadPart) * 1000000 / freq.QuadPart));
++    }
+     return !err;
+ }
+ 
+-- 
+2.55.0
+

@@ -26,10 +26,11 @@ source libraries; avoid patched app DLLs, private shims, and copied test modules
 - The user reports that Rig Manager's in-app updater completed installation
   and the updated app worked in the existing 192 DPI Proton prefix. This has
   not yet been verified on standalone Wine.
-- All 24 patches apply to upstream Wine 11.0 without conflicts. The patched
+- All 27 patches apply to upstream Wine 11.0 without conflicts. The patched
   Wine source completes a full x86_64/i386 GUI build and private install
-  inside the container; the current build reports `wine-11.0-24-gf410183`.
-  Patch 0024 corrects patch 0023's trace format.
+  inside the container; the current build reports `wine-11.0-27-gb5da336`.
+  Patches 0022-0027 contain rendering diagnostics and can be removed once the
+  compatibility fixes are ready for upstream review.
   X11, Wayland, OpenGL, WineUSB, and 32-bit modules are present.
 - The container build bundles the Wine Mono 10.4.1 MSI with Wine's expected
   SHA-256 hash. A fresh container prefix installed Mono and then the original
@@ -128,10 +129,15 @@ source libraries; avoid patched app DLLs, private shims, and copied test modules
   `rig-manager-logs/wine-20261018T165816Z-h5hmnYTD/`: 190 editor-area copies
   took 5.15 seconds total, averaging 27 ms each; during the slowest seconds,
   bitmap copies occupied roughly 90-98% of the main thread. The expensive
-  path is Wine's X11 client-surface presentation, which scales the 192 DPI
-  surface to the physical display size. The runner now has a reversible
+  copies were first seen in Wine's X11 presentation path. The runner has a reversible
   `--graphics-driver wayland|x11|auto` option to test whether Wine's Wayland
-  presentation avoids this X11 scaling bottleneck.
+  presentation avoids this bottleneck. The Wayland test selected
+  `winewayland.drv`; the editor no longer lagged behind but parts of the GUI
+  disappeared for seconds (`disappear.png`). The same 190 large copies still
+  took about 5.1 seconds in the shared GDI path, so X11 presentation was not
+  the only cause. See `rig-manager-logs/wine-20261018T170729Z-QmQkNHVz/`.
+  Patch 0027 separates image read, write, and conversion timings within the
+  GDI fallback to identify the specific cost before changing the copy path.
   The `slow.png` screenshot mentioned by the user was not present in the
   workspace at inspection time.
 - **Residual logs:** Missing view-preference tables were logged at launch in
