@@ -107,7 +107,12 @@ source libraries; avoid patched app DLLs, private shims, and copied test modules
   driver-specific; compare X11 with patch 0028 before attributing them to
   Wayland. The runner can select `--graphics-driver x11|wayland|auto` and now
   supports a reversible per-executable `--dpi-awareness` override to test
-  native DPI drawing without changing Rig Manager's files.
+  native DPI drawing without changing Rig Manager's files. An X11 run with
+  `--dpi-awareness system` produced sharp text, but `top.png` shows the upper
+  library pane blank while the effect strip and editor still draw. The app
+  completed USB sync and exited 0 (`rig-manager-logs/wine-20261018T173020Z-mOCmgmoJ/`).
+  Test per-monitor awareness and inspect paint traces before adopting an
+  awareness override as the default.
 - **Residual logs:** Missing view-preference tables were logged at launch in
   earlier runs that synced. The latest RunDLL screenshot points to prefix
   update instead. An old `Application.ExitInternal` exception has not recurred.
