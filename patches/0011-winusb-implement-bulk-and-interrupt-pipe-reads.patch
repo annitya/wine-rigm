@@ -1,20 +1,20 @@
-From b0aa7cf40f043b3c93f1438ed4be63faabf85c8a Mon Sep 17 00:00:00 2001
+From b2a3a797066f6e6a8622cb374c8e17fe409614ce Mon Sep 17 00:00:00 2001
 From: annitya <annitya@users.noreply.github.com>
 Date: Sat, 10 Oct 2026 19:28:51 +0000
 Subject: [PATCH] winusb: implement bulk and interrupt pipe reads
 
 ---
- dlls/wineusb.sys/unixlib.c | 114 +++++++++++++++++++++++++++++++++++++
- dlls/wineusb.sys/unixlib.h |  18 ++++++
- dlls/wineusb.sys/wineusb.c |  49 +++++++++++++++-
- dlls/winusb/main.c         |  65 +++++++++++++++++++++
+ dlls/wineusb.sys/unixlib.c | 150 ++++++++++++++++++++++++++++++++++---
+ dlls/wineusb.sys/unixlib.h |  18 +++++
+ dlls/wineusb.sys/wineusb.c |  49 +++++++++++-
+ dlls/winusb/main.c         |  65 ++++++++++++++++
  dlls/winusb/winusb.spec    |   2 +-
- include/wine/wineusb.h     |   8 +++
+ include/wine/wineusb.h     |   8 ++
  include/winusb.h           |   1 +
- 7 files changed, 254 insertions(+), 3 deletions(-)
+ 7 files changed, 281 insertions(+), 12 deletions(-)
 
 diff --git a/dlls/wineusb.sys/unixlib.c b/dlls/wineusb.sys/unixlib.c
-index 3a2f0ca0cd1..41644a68e3c 100644
+index 5b5fbf1..a0a58e5 100644
 --- a/dlls/wineusb.sys/unixlib.c
 +++ b/dlls/wineusb.sys/unixlib.c
 @@ -23,6 +23,7 @@
@@ -25,7 +25,65 @@ index 3a2f0ca0cd1..41644a68e3c 100644
  #include <stdbool.h>
  #include <stdlib.h>
  #ifdef __linux__
-@@ -808,6 +809,117 @@ static NTSTATUS usb_reset_pipe(void *args)
+@@ -970,9 +971,9 @@ static NTSTATUS usb_release_interface(void *args)
+     return STATUS_SUCCESS;
+ }
+ 
+-static NTSTATUS usb_reset_pipe(void *args)
++static NTSTATUS usb_validate_pipe(void *args)
+ {
+-    const struct usb_reset_pipe_params *params = args;
++    const struct usb_validate_pipe_params *params = args;
+     struct unix_device *physical = params->device->parent ? params->device->parent : params->device;
+     struct libusb_config_descriptor *config;
+     const struct libusb_interface *interface;
+@@ -985,12 +986,7 @@ static NTSTATUS usb_reset_pipe(void *args)
+             (unsigned int)params->interface_index >= ARRAY_SIZE(physical->claimed_interfaces))
+         return STATUS_INVALID_PARAMETER;
+ 
+-    /* The default control pipe has no halt state or data toggle to reset. */
+-    if (!params->endpoint)
+-    {
+-        TRACE("Default control pipe needs no reset.\n");
+-        return STATUS_SUCCESS;
+-    }
++    if (!params->endpoint) return STATUS_SUCCESS;
+ 
+     ret = libusb_get_active_config_descriptor(libusb_get_device(physical->handle), &config);
+     if (ret < 0) return status_from_libusb_error(ret);
+@@ -1006,7 +1002,30 @@ static NTSTATUS usb_reset_pipe(void *args)
+         }
+     }
+     libusb_free_config_descriptor(config);
+-    if (!valid) return STATUS_NO_MORE_ENTRIES;
++    return valid ? STATUS_SUCCESS : STATUS_NO_MORE_ENTRIES;
++}
++
++static NTSTATUS usb_reset_pipe(void *args)
++{
++    const struct usb_reset_pipe_params *params = args;
++    struct usb_validate_pipe_params validate_params =
++    {
++        .device = params->device,
++        .interface_index = params->interface_index,
++        .endpoint = params->endpoint,
++    };
++    struct unix_device *physical = params->device->parent ? params->device->parent : params->device;
++    NTSTATUS status;
++    int ret;
++
++    if ((status = usb_validate_pipe(&validate_params))) return status;
++
++    /* The default control pipe has no halt state or data toggle to reset. */
++    if (!params->endpoint)
++    {
++        TRACE("Default control pipe needs no reset.\n");
++        return STATUS_SUCCESS;
++    }
+ 
+     if (params->claim)
+     {
+@@ -1042,6 +1061,117 @@ static NTSTATUS usb_reset_pipe(void *args)
      return STATUS_SUCCESS;
  }
  
@@ -143,7 +201,7 @@ index 3a2f0ca0cd1..41644a68e3c 100644
  struct pipe
  {
      unsigned char endpoint;
-@@ -1090,4 +1202,6 @@ const unixlib_entry_t __wine_unix_call_funcs[] =
+@@ -1325,4 +1455,6 @@ const unixlib_entry_t __wine_unix_call_funcs[] =
      X(usb_set_altsetting),
      X(usb_release_interface),
      X(usb_reset_pipe),
@@ -151,10 +209,10 @@ index 3a2f0ca0cd1..41644a68e3c 100644
 +    X(usb_free_transfer),
  };
 diff --git a/dlls/wineusb.sys/unixlib.h b/dlls/wineusb.sys/unixlib.h
-index 76ac143db8b..894f88c5287 100644
+index 3d6ec68..7673651 100644
 --- a/dlls/wineusb.sys/unixlib.h
 +++ b/dlls/wineusb.sys/unixlib.h
-@@ -124,6 +124,22 @@ struct usb_reset_pipe_params
+@@ -134,6 +134,22 @@ struct usb_reset_pipe_params
      UINT8 claim;
  };
  
@@ -177,7 +235,7 @@ index 76ac143db8b..894f88c5287 100644
  struct usb_destroy_device_params
  {
      struct unix_device *device;
-@@ -144,6 +160,8 @@ enum unix_funcs
+@@ -155,6 +171,8 @@ enum unix_funcs
      unix_usb_set_altsetting,
      unix_usb_release_interface,
      unix_usb_reset_pipe,
@@ -187,10 +245,10 @@ index 76ac143db8b..894f88c5287 100644
  
  #endif
 diff --git a/dlls/wineusb.sys/wineusb.c b/dlls/wineusb.sys/wineusb.c
-index e7d8de13f46..1a0c6184776 100644
+index cb00742..5a21fc9 100644
 --- a/dlls/wineusb.sys/wineusb.c
 +++ b/dlls/wineusb.sys/wineusb.c
-@@ -196,12 +196,19 @@ static HANDLE event_thread;
+@@ -187,12 +187,19 @@ static HANDLE event_thread;
  
  static void complete_irp(IRP *irp)
  {
@@ -212,7 +270,7 @@ index e7d8de13f46..1a0c6184776 100644
          irp->IoStatus.Status = STATUS_SUCCESS;
      IoCompleteRequest(irp, IO_NO_INCREMENT);
  }
-@@ -759,9 +766,11 @@ static NTSTATUS WINAPI driver_ioctl(DEVICE_OBJECT *device_obj, IRP *irp)
+@@ -762,9 +769,11 @@ static NTSTATUS WINAPI driver_ioctl(DEVICE_OBJECT *device_obj, IRP *irp)
      struct usb_set_altsetting_params set_params;
      struct usb_release_interface_params release_params;
      struct usb_reset_pipe_params reset_params;
@@ -224,7 +282,7 @@ index e7d8de13f46..1a0c6184776 100644
      USB_INTERFACE_DESCRIPTOR *descriptor;
      INT16 *associated_interface;
      INT16 interface_index;
-@@ -809,6 +818,42 @@ static NTSTATUS WINAPI driver_ioctl(DEVICE_OBJECT *device_obj, IRP *irp)
+@@ -812,6 +821,42 @@ static NTSTATUS WINAPI driver_ioctl(DEVICE_OBJECT *device_obj, IRP *irp)
              LeaveCriticalSection(&wineusb_cs);
          }
      }
@@ -268,7 +326,7 @@ index e7d8de13f46..1a0c6184776 100644
      {
          if (stack->Parameters.DeviceIoControl.InputBufferLength < sizeof(*descriptor_request))
 diff --git a/dlls/winusb/main.c b/dlls/winusb/main.c
-index 98f4bea2d3e..9aca786262a 100644
+index 98f4bea..9aca786 100644
 --- a/dlls/winusb/main.c
 +++ b/dlls/winusb/main.c
 @@ -447,6 +447,71 @@ BOOL WINAPI WinUsb_ResetPipe(WINUSB_INTERFACE_HANDLE handle, UCHAR pipe_id)
@@ -344,7 +402,7 @@ index 98f4bea2d3e..9aca786262a 100644
   *           WinUsb_GetCurrentAlternateSetting (winusb.@)
   */
 diff --git a/dlls/winusb/winusb.spec b/dlls/winusb/winusb.spec
-index 048231ebf90..d0da2a282bf 100644
+index 048231e..d0da2a2 100644
 --- a/dlls/winusb/winusb.spec
 +++ b/dlls/winusb/winusb.spec
 @@ -14,7 +14,7 @@
@@ -357,7 +415,7 @@ index 048231ebf90..d0da2a282bf 100644
  @ stdcall WinUsb_SetCurrentAlternateSetting(ptr long)
  @ stub WinUsb_SetPipePolicy
 diff --git a/include/wine/wineusb.h b/include/wine/wineusb.h
-index f68c4295c21..b3cd14f2545 100644
+index f68c429..b3cd14f 100644
 --- a/include/wine/wineusb.h
 +++ b/include/wine/wineusb.h
 @@ -22,6 +22,7 @@
@@ -381,7 +439,7 @@ index f68c4295c21..b3cd14f2545 100644
 +
  #endif /* __WINE_WINEUSB_H */
 diff --git a/include/winusb.h b/include/winusb.h
-index daa124251a9..64b2aa99393 100644
+index daa1242..64b2aa9 100644
 --- a/include/winusb.h
 +++ b/include/winusb.h
 @@ -45,6 +45,7 @@ BOOL WINAPI WinUsb_GetCurrentAlternateSetting(WINUSB_INTERFACE_HANDLE, PUCHAR);

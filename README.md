@@ -11,10 +11,10 @@ The patches are ordered:
 2. Implement `WinUsb_Initialize`, `WinUsb_QueryDeviceInformation` for
    `DEVICE_SPEED`, and `WinUsb_Free`. A private IOCTL validates the opened PDO;
    speed comes from `libusb_get_device_speed()`.
-3. Register Rig Manager's expected device interface GUID for the Kemper
-   `133e:0004` control interface. This is a **local compatibility workaround**;
-   it is separate so the first two patches can be developed for an upstream
-   Wine submission without a vendor ID check.
+3. Discover device interface GUIDs from Microsoft OS 2.0 descriptor sets or
+   Microsoft OS 1.0 extended properties, and register them on the matching USB
+   interface PDO. The GUIDs come from device firmware; Wine has no Kemper
+   vendor ID or interface GUID in this patch.
 4. Implement `WinUsb_ControlTransfer` through the opened `wineusb.sys` device.
    It forwards raw setup packets and data through an asynchronous private IOCTL
    to libusb, supporting both synchronous and overlapped callers.
@@ -59,8 +59,9 @@ The patches are ordered:
 18. Apply DPI scaling after the drawing transform for Direct2D axis-aligned
     clips. This is an experimental rendering fix; the editor is still imperfect.
 
-Patch 3 hardcodes one Kemper device interface GUID, and patch 17 names Rig
-Manager's window classes. These need generic designs before upstream submission.
+Patch 17 names Rig Manager's window classes and still needs a generic design
+before upstream submission. Patch 3 now uses device-provided descriptors; it
+still needs a physical-device validation run before an upstream submission.
 
 ## Apply and build
 
@@ -83,6 +84,8 @@ cd ~/IdeaProjects/proton-cachyos-rigm
 The build script clones the upstream Wine 11.0 mirror, applies all patches,
 installs Wine into a private `build/wine-upstream-11.0-dist/` directory, and
 bundles the matching Wine Mono MSI after checking its SHA-256 hash.
+When the patch series changes, it applies the new series on a separate local
+Wine branch and preserves the earlier build branch.
 The runner uses a separate `build/rigm-vanilla-prefix/`, captures logs under
 `rig-manager-logs/` in the invocation directory, and never calls Proton.
 Wine installs the bundled Mono into the new prefix during initialization;

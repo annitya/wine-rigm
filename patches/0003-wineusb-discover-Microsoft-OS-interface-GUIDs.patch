@@ -1,0 +1,354 @@
+From f7d6f8d4a21cf72fe0030d955a2e1e3d9400d0e4 Mon Sep 17 00:00:00 2001
+From: annitya <annitya@users.noreply.github.com>
+Date: Sun, 18 Oct 2026 14:54:48 +0000
+Subject: [PATCH] wineusb: Discover device interface GUIDs from Microsoft OS
+ descriptors
+
+---
+ dlls/wineusb.sys/unixlib.c | 235 +++++++++++++++++++++++++++++++++++++
+ dlls/wineusb.sys/unixlib.h |  11 ++
+ dlls/wineusb.sys/wineusb.c |  39 ++++++
+ 3 files changed, 285 insertions(+)
+
+diff --git a/dlls/wineusb.sys/unixlib.c b/dlls/wineusb.sys/unixlib.c
+index 6cfd710..c6f4c48 100644
+--- a/dlls/wineusb.sys/unixlib.c
++++ b/dlls/wineusb.sys/unixlib.c
+@@ -37,6 +37,7 @@
+ #include "wine/list.h"
+ 
+ #include "unixlib.h"
++#include <string.h>
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(wineusb);
+ 
+@@ -106,6 +107,239 @@ static bool get_event(struct usb_event *event)
+     return true;
+ }
+ 
++static unsigned int get_u16(const unsigned char *data)
++{
++    return data[0] | data[1] << 8;
++}
++
++static unsigned int get_u32(const unsigned char *data)
++{
++    return get_u16(data) | get_u16(data + 2) << 16;
++}
++
++static bool utf16_equals_ascii(const unsigned char *data, size_t length, const char *string)
++{
++    size_t i, chars = strlen(string);
++
++    if (length != (chars + 1) * 2) return false;
++    for (i = 0; i < chars; ++i)
++        if (data[i * 2] != string[i] || data[i * 2 + 1]) return false;
++    return !get_u16(data + chars * 2);
++}
++
++static bool utf16_prefix_equals_ascii(const unsigned char *data, const char *string)
++{
++    size_t i;
++
++    for (i = 0; string[i]; ++i)
++        if (data[i * 2] != string[i] || data[i * 2 + 1]) return false;
++    return true;
++}
++
++static bool guid_character(unsigned int c)
++{
++    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
++}
++
++static void add_interface_guids(struct usb_get_interface_guids_params *params,
++        const unsigned char *data, size_t length, unsigned int type)
++{
++    size_t i, j;
++
++    if (type != 1 && type != 7) return; /* REG_SZ or REG_MULTI_SZ */
++
++    while (length >= 78 && params->count < USB_MAX_INTERFACE_GUIDS)
++    {
++        WCHAR *guid = params->guids[params->count];
++
++        if (get_u16(data) != '{' || get_u16(data + 74) != '}' || get_u16(data + 76)) break;
++        for (i = 1; i < 37; ++i)
++        {
++            unsigned int c = get_u16(data + i * 2);
++            if (i == 9 || i == 14 || i == 19 || i == 24)
++            {
++                if (c != '-') break;
++            }
++            else if (!guid_character(c)) break;
++        }
++        if (i != 37) break;
++
++        for (i = 0; i < 38; ++i) guid[i] = get_u16(data + i * 2);
++        guid[38] = 0;
++        for (j = 0; j < params->count; ++j)
++            if (!memcmp(params->guids[j], guid, sizeof(params->guids[j]))) break;
++        if (j == params->count) ++params->count;
++
++        if (type == 1) break;
++        data += 78;
++        length -= 78;
++    }
++}
++
++static void parse_os20_property(const unsigned char *data, size_t length,
++        struct usb_get_interface_guids_params *params)
++{
++    unsigned int name_length, value_length;
++
++    if (length < 10 || (name_length = get_u16(data + 6)) > length - 10) return;
++    if ((name_length & 1) || name_length < 2) return;
++    value_length = get_u16(data + 8 + name_length);
++    if (value_length > length - 10 - name_length) return;
++    if (!utf16_equals_ascii(data + 8, name_length, "DeviceInterfaceGUID") &&
++            !utf16_equals_ascii(data + 8, name_length, "DeviceInterfaceGUIDs")) return;
++
++    add_interface_guids(params, data + 10 + name_length, value_length, get_u16(data + 4));
++}
++
++static void parse_os20_set(const unsigned char *data, size_t length, unsigned int config_value,
++        bool composite, struct usb_get_interface_guids_params *params)
++{
++    size_t offset, config_end = length, function_end = 10;
++    int function_interface = -1;
++    bool config_matches = true;
++
++    if (length < 10 || get_u16(data) != 10 || get_u16(data + 2) != 0 ||
++            get_u16(data + 8) > length) return;
++    length = get_u16(data + 8);
++    config_end = length;
++
++    for (offset = 10; offset + 4 <= length; )
++    {
++        unsigned int size = get_u16(data + offset), type = get_u16(data + offset + 2);
++
++        if (size < 4 || size > length - offset) return;
++        if (offset >= config_end) config_matches = true;
++        if (offset >= function_end) function_interface = -1;
++
++        if (type == 1 && size >= 8) /* Configuration subset */
++        {
++            unsigned int subset_size = get_u16(data + offset + 6);
++            if (subset_size < size || subset_size > length - offset) return;
++            config_end = offset + subset_size;
++            function_end = offset + size;
++            function_interface = -1;
++            config_matches = data[offset + 4] == config_value;
++        }
++        else if (type == 2 && size >= 8) /* Function subset */
++        {
++            unsigned int subset_size = get_u16(data + offset + 6);
++            if (offset >= config_end || subset_size < size || subset_size > config_end - offset) return;
++            function_end = offset + subset_size;
++            function_interface = data[offset + 4];
++        }
++        else if (type == 4 && config_matches &&
++                (function_interface == params->interface_index ||
++                (!composite && function_interface == -1 && params->interface_index == 0)))
++        {
++            parse_os20_property(data + offset, size, params);
++        }
++
++        offset += size;
++    }
++}
++
++static bool get_os20_interface_guids(libusb_device_handle *handle, unsigned int config_value,
++        bool composite, struct usb_get_interface_guids_params *params)
++{
++    static const unsigned char os20_uuid[16] =
++            {0xdf, 0x60, 0xdd, 0xd8, 0x89, 0x45, 0xc7, 0x4c,
++             0x9c, 0xd2, 0x65, 0x9d, 0x9e, 0x64, 0x8a, 0x9f};
++    struct libusb_bos_descriptor *bos;
++    unsigned char *data;
++    unsigned int i, size;
++    int ret;
++    bool found = false;
++
++    if (libusb_get_bos_descriptor(handle, &bos)) return false;
++    for (i = 0; i < bos->bNumDeviceCaps; ++i)
++    {
++        const struct libusb_bos_dev_capability_descriptor *cap = bos->dev_capability[i];
++        const unsigned char *info = cap->dev_capability_data;
++
++        if (cap->bDevCapabilityType != LIBUSB_BT_PLATFORM_DESCRIPTOR || cap->bLength < 28 ||
++                memcmp(info + 1, os20_uuid, sizeof(os20_uuid))) continue;
++        found = true;
++        size = get_u16(info + 21);
++        if (size < 10 || !(data = malloc(size))) break;
++        ret = libusb_control_transfer(handle, LIBUSB_ENDPOINT_IN | LIBUSB_REQUEST_TYPE_VENDOR |
++                LIBUSB_RECIPIENT_DEVICE, info[23], 0, 7, data, size, 1000);
++        if (ret == size)
++            parse_os20_set(data, size, config_value, composite, params);
++        else
++            WARN("Failed to read Microsoft OS 2.0 descriptor set: %s.\n",
++                    ret < 0 ? libusb_strerror(ret) : "short response");
++        free(data);
++        break;
++    }
++    libusb_free_bos_descriptor(bos);
++    return found;
++}
++
++static void get_os10_interface_guids(libusb_device_handle *handle,
++        struct usb_get_interface_guids_params *params)
++{
++    unsigned char os_string[18], header[10], *data;
++    unsigned int size, count, offset, i;
++    int ret;
++
++    ret = libusb_get_string_descriptor(handle, 0xee, 0, os_string, sizeof(os_string));
++    if (ret != sizeof(os_string) || os_string[0] != 18 || os_string[1] != LIBUSB_DT_STRING ||
++            !utf16_prefix_equals_ascii(os_string + 2, "MSFT100")) return;
++
++    ret = libusb_control_transfer(handle, LIBUSB_ENDPOINT_IN | LIBUSB_REQUEST_TYPE_VENDOR |
++            LIBUSB_RECIPIENT_DEVICE, os_string[16], params->interface_index, 5,
++            header, sizeof(header), 1000);
++    if (ret != sizeof(header) || get_u16(header + 4) != 0x0100 || get_u16(header + 6) != 5) return;
++    size = get_u32(header);
++    if (size < sizeof(header) || size > 65535 || !(data = malloc(size))) return;
++
++    ret = libusb_control_transfer(handle, LIBUSB_ENDPOINT_IN | LIBUSB_REQUEST_TYPE_VENDOR |
++            LIBUSB_RECIPIENT_DEVICE, os_string[16], params->interface_index, 5,
++            data, size, 1000);
++    if (ret == size && get_u32(data) == size && get_u16(data + 4) == 0x0100 && get_u16(data + 6) == 5)
++    {
++        count = get_u16(data + 8);
++        for (offset = 10, i = 0; i < count && offset + 14 <= size; ++i)
++        {
++            unsigned int section_size = get_u32(data + offset);
++            unsigned int name_length = get_u16(data + offset + 8);
++            unsigned int value_length;
++
++            if (section_size < 14 || section_size > size - offset ||
++                    name_length > section_size - 14 || (name_length & 1)) break;
++            value_length = get_u32(data + offset + 10 + name_length);
++            if (value_length <= section_size - 14 - name_length &&
++                    (utf16_equals_ascii(data + offset + 10, name_length, "DeviceInterfaceGUID") ||
++                     utf16_equals_ascii(data + offset + 10, name_length, "DeviceInterfaceGUIDs")))
++                add_interface_guids(params, data + offset + 14 + name_length,
++                        value_length, get_u32(data + offset + 4));
++            offset += section_size;
++        }
++    }
++    free(data);
++}
++
++static NTSTATUS usb_get_interface_guids(void *args)
++{
++    struct usb_get_interface_guids_params *params = args;
++    struct libusb_config_descriptor *config;
++    libusb_device_handle *handle = params->device->handle;
++    unsigned int config_value;
++
++    params->count = 0;
++    if (params->interface_index < 0 || params->interface_index > 255) return STATUS_INVALID_PARAMETER;
++    if (libusb_get_active_config_descriptor(libusb_get_device(handle), &config))
++        return STATUS_UNSUCCESSFUL;
++    config_value = config->bConfigurationValue;
++    libusb_free_config_descriptor(config);
++
++    if (!get_os20_interface_guids(handle, config_value, !!params->device->parent, params))
++        get_os10_interface_guids(handle, params);
++    TRACE("Found %u device interface GUIDs for USB interface %d.\n",
++            params->count, params->interface_index);
++    return STATUS_SUCCESS;
++}
++
+ static void add_usb_device(libusb_device *libusb_device)
+ {
+     struct libusb_config_descriptor *config_desc;
+@@ -649,6 +883,7 @@ static NTSTATUS usb_destroy_device(void *args)
+ const unixlib_entry_t __wine_unix_call_funcs[] =
+ {
+ #define X(name) [unix_ ## name] = name
++    X(usb_get_interface_guids),
+     X(usb_main_loop),
+     X(usb_init),
+     X(usb_exit),
+diff --git a/dlls/wineusb.sys/unixlib.h b/dlls/wineusb.sys/unixlib.h
+index 2f44d00..eed71f5 100644
+--- a/dlls/wineusb.sys/unixlib.h
++++ b/dlls/wineusb.sys/unixlib.h
+@@ -52,6 +52,16 @@ struct usb_event
+     } u;
+ };
+ 
++#define USB_MAX_INTERFACE_GUIDS 8
++
++struct usb_get_interface_guids_params
++{
++    struct unix_device *device;
++    INT16 interface_index;
++    UINT8 count;
++    WCHAR guids[USB_MAX_INTERFACE_GUIDS][39];
++};
++
+ struct usb_main_loop_params
+ {
+     struct usb_event *event;
+@@ -76,6 +86,7 @@ struct usb_destroy_device_params
+ 
+ enum unix_funcs
+ {
++    unix_usb_get_interface_guids,
+     unix_usb_main_loop,
+     unix_usb_init,
+     unix_usb_exit,
+diff --git a/dlls/wineusb.sys/wineusb.c b/dlls/wineusb.sys/wineusb.c
+index 98330f1..2ddbc59 100644
+--- a/dlls/wineusb.sys/wineusb.c
++++ b/dlls/wineusb.sys/wineusb.c
+@@ -517,6 +517,45 @@ static NTSTATUS pdo_pnp(DEVICE_OBJECT *device_obj, IRP *irp)
+                 }
+             }
+ 
++            if (device->interface_index >= 0)
++            {
++                struct usb_get_interface_guids_params params =
++                {
++                    .device = device->unix_device,
++                    .interface_index = device->interface_index,
++                };
++                unsigned int i;
++
++                if (WINE_UNIX_CALL(unix_usb_get_interface_guids, &params) == STATUS_SUCCESS)
++                {
++                    for (i = 0; i < params.count; ++i)
++                    {
++                        UNICODE_STRING guid_string, link = {0};
++                        GUID guid;
++                        NTSTATUS status;
++
++                        RtlInitUnicodeString(&guid_string, params.guids[i]);
++                        if ((status = RtlGUIDFromString(&guid_string, &guid)))
++                        {
++                            WARN("Invalid USB interface GUID %s, status %#lx.\n",
++                                    debugstr_w(params.guids[i]), status);
++                            continue;
++                        }
++
++                        status = IoRegisterDeviceInterface(device_obj, &guid, NULL, &link);
++                        TRACE("USB interface %d GUID %s registration returned %#lx.\n",
++                                device->interface_index, debugstr_w(params.guids[i]), status);
++                        if (NT_SUCCESS(status))
++                        {
++                            status = IoSetDeviceInterfaceState(&link, TRUE);
++                            TRACE("USB interface %d GUID enable returned %#lx.\n",
++                                    device->interface_index, status);
++                            RtlFreeUnicodeString(&link);
++                        }
++                    }
++                }
++            }
++
+             ret = STATUS_SUCCESS;
+             break;
+         }
+-- 
+2.55.0
+

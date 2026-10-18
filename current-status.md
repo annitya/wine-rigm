@@ -64,10 +64,16 @@ source libraries; avoid patched app DLLs, private shims, and copied test modules
   silently skips installation under Windows 10. Fix the Wine Mono launch and
   sync failures, or make native .NET setup reliable through an open source
   dependency path. Then retest from a fresh prefix.
-- **Upstreamable Wine changes:** WinUSB patch 0003 hardcodes this Kemper
-  device's interface GUID and needs generic discovery. The local SetupAPI
-  `SetupGetThreadLogToken`/setter implementation and the `WM_PARENTNOTIFY`
-  workaround for `KemperControlLibrary.dll` also need suitable upstream forms.
+- **Upstreamable Wine changes:** WinUSB patch 0003 now discovers interface
+  GUIDs from Microsoft OS 2.0 or 1.0 USB descriptors; the Kemper vendor ID and
+  GUID are no longer in Wine. The connected Profiler exposes an MS OS 2.0 BOS
+  capability with vendor request code 2 and a 178-byte descriptor set. A host
+  run must show a positive GUID-discovery trace for interface 0 and successful
+  sync; the existing prefix still contains an old registration, so
+  sync alone would not prove discovery. The local
+  SetupAPI `SetupGetThreadLogToken`/setter implementation and the
+  `WM_PARENTNOTIFY` workaround for `KemperControlLibrary.dll` still need
+  suitable upstream forms.
 - **USB reliability:** A standalone Wine run after the earlier partial start
   found the Profiler but did not advance sync: writes completed while ten reads
   stayed pending. On exit, Wine cancelled all ten reads and released the USB

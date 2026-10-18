@@ -49,13 +49,26 @@ fi
 [[ -z $(git -C "$source_dir" status --porcelain) ]] ||
     die "Wine source has local changes: $source_dir"
 
-last_subject=$(git -C "$source_dir" log -1 --format=%s)
-if [[ "$last_subject" != 'd2d1: Apply DPI scaling after clip transform' ]]; then
-    printf 'Applying Rig Manager patches to upstream Wine...\n'
-    GIT_COMMITTER_NAME='Rig Manager build' \
-    GIT_COMMITTER_EMAIL='rigm-build@localhost' \
-        git -C "$source_dir" am "$script_dir"/patches/*.patch
+git -C "$source_dir" rev-parse -q --verify refs/tags/wine-11.0 >/dev/null ||
+    die "Expected the upstream wine-11.0 tag in $source_dir"
+patches=("$script_dir"/patches/*.patch)
+[[ -f ${patches[0]} ]] || die "No Wine patches found in $script_dir/patches"
+patch_hash=$(cd -- "$script_dir/patches" && sha256sum ./*.patch | sha256sum)
+patch_hash=${patch_hash%% *}
+patch_branch="rig-manager-wine-11.0-${patch_hash:0:12}"
+if [[ $(git -C "$source_dir" branch --show-current) != "$patch_branch" ]]; then
+    if git -C "$source_dir" show-ref --verify --quiet "refs/heads/$patch_branch"; then
+        git -C "$source_dir" switch "$patch_branch"
+    else
+        printf 'Applying Rig Manager patches to upstream Wine...\n'
+        git -C "$source_dir" switch -c "$patch_branch" wine-11.0
+        GIT_COMMITTER_NAME='Rig Manager build' \
+        GIT_COMMITTER_EMAIL='rigm-build@localhost' \
+            git -C "$source_dir" am "${patches[@]}"
+    fi
 fi
+[[ $(git -C "$source_dir" rev-list --count wine-11.0..HEAD) == ${#patches[@]} ]] ||
+    die "Wine patch branch is incomplete: $patch_branch"
 
 mkdir -p -- "$object_dir"
 if [[ ! -f "$object_dir/Makefile" ]]; then
