@@ -65,6 +65,11 @@ The patches are ordered:
     types, and other skipped image details to identify the remaining rendering
     operations used by Rig Manager. This is diagnostic and should be removed
     once those operations are implemented.
+21. Draw the Direct2D ColorMatrix effect when its input is a bitmap, using the
+    effect's matrix in the pixel shader. Rig Manager uses this path in its editor.
+22. Add a dedicated `d2dpaint` trace for Direct2D presentation and Win32 paint
+    order. This is diagnostic and should be removed after the redraw issue is
+    identified.
 
 Patch 17 names Rig Manager's window classes and still needs a generic design
 before upstream submission. Patch 3 now uses device-provided descriptors; it

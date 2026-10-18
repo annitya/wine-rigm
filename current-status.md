@@ -26,9 +26,9 @@ source libraries; avoid patched app DLLs, private shims, and copied test modules
 - The user reports that Rig Manager's in-app updater completed installation
   and the updated app worked in the existing 192 DPI Proton prefix. This has
   not yet been verified on standalone Wine.
-- All 21 patches apply to upstream Wine 11.0 without conflicts. The patched
+- All 22 patches apply to upstream Wine 11.0 without conflicts. The patched
   Wine source completes a full x86_64/i386 GUI build and private install
-  inside the container; the current build reports `wine-11.0-21-g1846379`.
+  inside the container; the current build reports `wine-11.0-22-gae7c0bb`.
   X11, Wayland, OpenGL, WineUSB, and 32-bit modules are present.
 - The container build bundles the Wine Mono 10.4.1 MSI with Wine's expected
   SHA-256 hash. A fresh container prefix installed Mono and then the original
@@ -94,18 +94,17 @@ source libraries; avoid patched app DLLs, private shims, and copied test modules
   future reconnects.
 - **Rendering:** At 192 DPI, the lower editor is slow and sometimes shows the
   previous state after an effect or preset switch. Patch 0019 implemented
-  Direct2D path arcs and removed the knob flicker in the host run. A later run
-  showed a blank rectangle over the rig list (`white.png`). Patch 0020 traced
-  the remaining skipped draws. The latest host log
-  (`rig-manager-logs/wine-20261018T161211Z-3DJqlBFM/`) identifies 12 skipped
-  `DrawImage` calls as the ColorMatrix effect with one bitmap input. Patch 0021
-  draws that effect and has a readback test for its color transform and render
-  state. The container lacks a graphics device, so this rendering test was
-  skipped there. The same run logged 30 skipped `PushLayer`/`PopLayer` pairs
-  with small geometric masks, plus 369 empty geometry warnings. The user
-  reports that the white area and delayed editor remain consistent with
-  rendering order.
-  Test patch 0021 on the host, then implement masked layers if the lag remains.
+  Direct2D path arcs and removed the knob flicker. Patch 0021 now draws the
+  ColorMatrix effect that Wine skipped. The next host run still showed a white
+  area over much of the rig list and tree after knob interaction
+  (`after-bottom-interaction.png`); the editor remains one step behind. The run
+  exited 0, synced, and had no skipped ColorMatrix draws or graphics errors.
+  It still logged 44 skipped layer pairs with small geometric masks, 8 skipped
+  opacity mask draws, and 738 empty geometry warnings
+  (`rig-manager-logs/wine-20261018T162625Z-cQlrBkzJ/`). Those small masks do
+  not explain the large white area by themselves. Patch 0022 adds targeted
+  `d2dpaint` traces for Direct2D surface presentation and Win32 paint order;
+  use these to locate the redraw fault before changing render behavior.
 - **Residual logs:** Missing view-preference tables were logged at launch in
   earlier runs that synced. The latest RunDLL screenshot points to prefix
   update instead. An old `Application.ExitInternal` exception has not recurred.

@@ -1,0 +1,175 @@
+From c8b303b9c2fa74ba46f488b6bf62975498536a36 Mon Sep 17 00:00:00 2001
+From: Rig Manager Wine patches <rigm-patches@localhost>
+Date: Sun, 18 Oct 2026 16:33:07 +0000
+Subject: [PATCH] d2d1, win32u: Trace paint and presentation order
+
+---
+ dlls/d2d1/dc_render_target.c   | 9 ++++++++-
+ dlls/d2d1/device.c             | 4 ++++
+ dlls/d2d1/hwnd_render_target.c | 3 +++
+ dlls/d2d1/wic_render_target.c  | 3 +++
+ dlls/win32u/dce.c              | 7 +++++++
+ 5 files changed, 25 insertions(+), 1 deletion(-)
+
+diff --git a/dlls/d2d1/dc_render_target.c b/dlls/d2d1/dc_render_target.c
+index b09b77f..00cd200 100644
+--- a/dlls/d2d1/dc_render_target.c
++++ b/dlls/d2d1/dc_render_target.c
+@@ -20,6 +20,7 @@
+ #include "d2d1_private.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(d2d);
++WINE_DECLARE_DEBUG_CHANNEL(d2dpaint);
+ 
+ static inline struct d2d_dc_render_target *impl_from_IUnknown(IUnknown *iface)
+ {
+@@ -33,6 +34,7 @@ static HRESULT d2d_dc_render_target_present(IUnknown *outer_unknown)
+     RECT empty_rect;
+     HDC src_hdc;
+     HRESULT hr;
++    BOOL copied;
+ 
+     if (!render_target->hdc)
+         return D2DERR_WRONG_STATE;
+@@ -43,8 +45,10 @@ static HRESULT d2d_dc_render_target_present(IUnknown *outer_unknown)
+         return S_OK;
+     }
+ 
+-    BitBlt(render_target->hdc, dst_rect->left, dst_rect->top, dst_rect->right - dst_rect->left,
++    copied = BitBlt(render_target->hdc, dst_rect->left, dst_rect->top, dst_rect->right - dst_rect->left,
+             dst_rect->bottom - dst_rect->top, src_hdc, 0, 0, SRCCOPY);
++    TRACE_(d2dpaint)("dc present %p hdc %p rect %s copied %u.\n",
++            render_target, render_target->hdc, wine_dbgstr_rect(dst_rect), copied);
+ 
+     SetRectEmpty(&empty_rect);
+     IDXGISurface1_ReleaseDC(render_target->dxgi_surface, &empty_rect);
+@@ -590,6 +594,8 @@ static void STDMETHODCALLTYPE d2d_dc_render_target_BeginDraw(ID2D1DCRenderTarget
+     HDC hdc;
+ 
+     TRACE("iface %p.\n", iface);
++    TRACE_(d2dpaint)("dc begin %p hdc %p rect %s.\n",
++            render_target, render_target->hdc, wine_dbgstr_rect(dst_rect));
+ 
+     if (render_target->dxgi_surface)
+     {
+@@ -727,6 +733,7 @@ static HRESULT STDMETHODCALLTYPE d2d_dc_render_target_BindDC(ID2D1DCRenderTarget
+     HRESULT hr;
+ 
+     TRACE("iface %p, hdc %p, rect %s.\n", iface, hdc, wine_dbgstr_rect(rect));
++    TRACE_(d2dpaint)("dc bind %p hdc %p rect %s.\n", render_target, hdc, wine_dbgstr_rect(rect));
+ 
+     obj_type = GetObjectType(hdc);
+     if (obj_type != OBJ_DC && obj_type != OBJ_ENHMETADC && obj_type != OBJ_MEMDC)
+diff --git a/dlls/d2d1/device.c b/dlls/d2d1/device.c
+index bf91ccd..144a6d9 100644
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -20,6 +20,7 @@
+ #include <d3dcompiler.h>
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(d2d);
++WINE_DECLARE_DEBUG_CHANNEL(d2dpaint);
+ 
+ #define INITIAL_CLIP_STACK_SIZE 4
+ 
+@@ -2011,6 +2012,7 @@ static void STDMETHODCALLTYPE d2d_device_context_BeginDraw(ID2D1DeviceContext6 *
+     struct d2d_device_context *context = impl_from_ID2D1DeviceContext(iface);
+ 
+     TRACE("iface %p.\n", iface);
++    TRACE_(d2dpaint)("begin context %p target %u.\n", context, context->target.type);
+ 
+     if (context->target.type == D2D_TARGET_COMMAND_LIST)
+         d2d_command_list_begin_draw(context->target.command_list, context);
+@@ -2025,6 +2027,8 @@ static HRESULT STDMETHODCALLTYPE d2d_device_context_EndDraw(ID2D1DeviceContext6
+     HRESULT hr;
+ 
+     TRACE("iface %p, tag1 %p, tag2 %p.\n", iface, tag1, tag2);
++    TRACE_(d2dpaint)("end context %p target %u outer %p.\n",
++            context, context->target.type, context->outer_unknown);
+ 
+     if (context->target.type == D2D_TARGET_COMMAND_LIST)
+     {
+diff --git a/dlls/d2d1/hwnd_render_target.c b/dlls/d2d1/hwnd_render_target.c
+index dc0dbc6..fc53f1a 100644
+--- a/dlls/d2d1/hwnd_render_target.c
++++ b/dlls/d2d1/hwnd_render_target.c
+@@ -20,6 +20,7 @@
+ #include "d2d1_private.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(d2d);
++WINE_DECLARE_DEBUG_CHANNEL(d2dpaint);
+ 
+ static inline struct d2d_hwnd_render_target *impl_from_IUnknown(IUnknown *iface)
+ {
+@@ -33,6 +34,8 @@ static HRESULT d2d_hwnd_render_target_present(IUnknown *outer_unknown)
+ 
+     if (FAILED(hr = IDXGISwapChain_Present(render_target->swapchain, render_target->sync_interval, 0)))
+         WARN("Present failed, %#lx.\n", hr);
++    TRACE_(d2dpaint)("hwnd present %p swapchain %p interval %u hr %#lx.\n",
++            render_target, render_target->swapchain, render_target->sync_interval, hr);
+ 
+     return S_OK;
+ }
+diff --git a/dlls/d2d1/wic_render_target.c b/dlls/d2d1/wic_render_target.c
+index c0720e6..0929a5a 100644
+--- a/dlls/d2d1/wic_render_target.c
++++ b/dlls/d2d1/wic_render_target.c
+@@ -21,6 +21,7 @@
+ #include "wincodec.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(d2d);
++WINE_DECLARE_DEBUG_CHANNEL(d2dpaint);
+ 
+ static inline struct d2d_wic_render_target *impl_from_IUnknown(IUnknown *iface)
+ {
+@@ -96,6 +97,8 @@ static HRESULT d2d_wic_render_target_present(IUnknown *outer_unknown)
+     IWICBitmapLock_Release(bitmap_lock);
+ 
+ end:
++    TRACE_(d2dpaint)("wic present %p bitmap %p size %ux%u hr %#lx.\n",
++            render_target, render_target->bitmap, render_target->width, render_target->height, hr);
+     return S_OK;
+ }
+ 
+diff --git a/dlls/win32u/dce.c b/dlls/win32u/dce.c
+index 5d6cbb7..49f0219 100644
+--- a/dlls/win32u/dce.c
++++ b/dlls/win32u/dce.c
+@@ -34,6 +34,7 @@
+ #include "wine/debug.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(win);
++WINE_DECLARE_DEBUG_CHANNEL(d2dpaint);
+ 
+ struct dce
+ {
+@@ -1717,6 +1718,8 @@ HDC WINAPI NtUserBeginPaint( HWND hwnd, PAINTSTRUCT *ps )
+     erase = send_erase( hwnd, flags, hrgn, &rect, &hdc );
+ 
+     TRACE( "hdc = %p box = (%s), fErase = %d\n", hdc, wine_dbgstr_rect(&rect), erase );
++    TRACE_(d2dpaint)("paint begin hwnd %p hdc %p rect %s erase %u.\n",
++            hwnd, hdc, wine_dbgstr_rect(&rect), erase);
+ 
+     if (!ps)
+     {
+@@ -1734,6 +1737,7 @@ HDC WINAPI NtUserBeginPaint( HWND hwnd, PAINTSTRUCT *ps )
+  */
+ BOOL WINAPI NtUserEndPaint( HWND hwnd, const PAINTSTRUCT *ps )
+ {
++    TRACE_(d2dpaint)("paint end hwnd %p hdc %p.\n", hwnd, ps ? ps->hdc : NULL);
+     NtUserShowCaret( hwnd );
+     flush_window_surfaces( FALSE );
+     if (!ps) return FALSE;
+@@ -1994,6 +1998,9 @@ BOOL WINAPI NtUserInvalidateRect( HWND hwnd, const RECT *rect, BOOL erase )
+ {
+     UINT flags = RDW_INVALIDATE | (erase ? RDW_ERASE : 0);
+ 
++    TRACE_(d2dpaint)("invalidate hwnd %p rect %s erase %u.\n",
++            hwnd, rect ? wine_dbgstr_rect(rect) : "(all)", erase);
++
+     if (!hwnd)
+     {
+         flags = RDW_ALLCHILDREN | RDW_INVALIDATE | RDW_FRAME | RDW_ERASE | RDW_ERASENOW;
+-- 
+2.55.0
+
