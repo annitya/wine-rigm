@@ -111,8 +111,11 @@ source libraries; avoid patched app DLLs, private shims, and copied test modules
   `--dpi-awareness system` produced sharp text, but `top.png` shows the upper
   library pane blank while the effect strip and editor still draw. The app
   completed USB sync and exited 0 (`rig-manager-logs/wine-20261018T173020Z-mOCmgmoJ/`).
-  Test per-monitor awareness and inspect paint traces before adopting an
-  awareness override as the default.
+  Per-monitor awareness also left the upper pane blank. Its paint trace
+  (`rig-manager-logs/wine-20261018T174030Z-hJ6Fz8uL/`) shows the large upper
+  containers being repainted, but only 33 distinct windows painted during the
+  run versus about 90 at the same stage of the earlier unaware run. Trace
+  child-window creation and placement before adopting an awareness override.
 - **Residual logs:** Missing view-preference tables were logged at launch in
   earlier runs that synced. The latest RunDLL screenshot points to prefix
   update instead. An old `Application.ExitInternal` exception has not recurred.
