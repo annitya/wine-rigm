@@ -1,0 +1,238 @@
+From 8baf8b97e49af1b651e279d44ac6cce231f1b853 Mon Sep 17 00:00:00 2001
+From: Rig Manager Wine patches <rigm-patches@localhost>
+Date: Sun, 18 Oct 2026 16:20:19 +0000
+Subject: [PATCH] d2d1: Draw ColorMatrix effect with bitmap input
+
+---
+ dlls/d2d1/d2d1_private.h |  7 ++++
+ dlls/d2d1/device.c       | 91 +++++++++++++++++++++++++++++++++++++++-
+ dlls/d2d1/tests/d2d1.c   | 45 ++++++++++++++++++++
+ 3 files changed, 141 insertions(+), 2 deletions(-)
+
+diff --git a/dlls/d2d1/d2d1_private.h b/dlls/d2d1/d2d1_private.h
+index 51bf830..09a65e6 100644
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -123,6 +123,10 @@ struct d2d_ps_cb
+     BOOL pad[2];
+     struct d2d_brush_cb colour_brush;
+     struct d2d_brush_cb opacity_brush;
++    D2D1_MATRIX_5X4_F color_matrix;
++    UINT32 color_matrix_enabled;
++    UINT32 color_matrix_clamp;
++    UINT32 color_matrix_pad[2];
+ };
+ 
+ struct d2d_vec4
+@@ -213,6 +217,9 @@ struct d2d_device_context
+ 
+     struct d2d_error_state error;
+     D2D1_DRAWING_STATE_DESCRIPTION1 drawing_state;
++    D2D1_MATRIX_5X4_F color_matrix;
++    UINT32 color_matrix_enabled;
++    UINT32 color_matrix_clamp;
+     IDWriteRenderingParams *text_rendering_params;
+     IDWriteRenderingParams *default_text_rendering_params;
+ 
+diff --git a/dlls/d2d1/device.c b/dlls/d2d1/device.c
+index a20c623..bf91ccd 100644
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -785,10 +785,15 @@ static HRESULT d2d_device_context_update_ps_cb(struct d2d_device_context *contex
+     }
+ 
+     cb_data = map_desc.pData;
++    memset(cb_data, 0, sizeof(*cb_data));
+     cb_data->outline = outline;
+     cb_data->is_arc = is_arc;
+-    cb_data->pad[0] = 0;
+-    cb_data->pad[1] = 0;
++    cb_data->color_matrix_enabled = context->color_matrix_enabled;
++    if (context->color_matrix_enabled)
++    {
++        cb_data->color_matrix = context->color_matrix;
++        cb_data->color_matrix_clamp = context->color_matrix_clamp;
++    }
+     if (!d2d_brush_fill_cb(brush, &cb_data->colour_brush))
+         WARN("Failed to initialize colour brush buffer.\n");
+     if (!d2d_brush_fill_cb(opacity_brush, &cb_data->opacity_brush))
+@@ -2617,6 +2622,70 @@ static void STDMETHODCALLTYPE d2d_device_context_ID2D1DeviceContext_DrawGlyphRun
+     d2d_device_context_draw_glyph_run(context, baseline_origin, glyph_run, glyph_run_desc, brush, measuring_mode);
+ }
+ 
++static BOOL d2d_device_context_draw_color_matrix(struct d2d_device_context *context, ID2D1Effect *effect,
++        const D2D1_POINT_2F *target_offset, const D2D1_RECT_F *image_rect,
++        D2D1_INTERPOLATION_MODE interpolation_mode)
++{
++    D2D1_MATRIX_5X4_F matrix, previous_matrix;
++    D2D1_COLORMATRIX_ALPHA_MODE alpha_mode;
++    UINT32 previous_enabled, previous_clamp;
++    ID2D1Image *input = NULL;
++    ID2D1Bitmap *bitmap;
++    BOOL clamp_output;
++    GUID clsid;
++    HRESULT hr;
++
++    if (FAILED(ID2D1Effect_GetValue(effect, D2D1_PROPERTY_CLSID, D2D1_PROPERTY_TYPE_CLSID,
++            (BYTE *)&clsid, sizeof(clsid))) || !IsEqualGUID(&clsid, &CLSID_D2D1ColorMatrix))
++        return FALSE;
++
++    if (ID2D1Effect_GetInputCount(effect) != 1)
++        return FALSE;
++
++    if (FAILED(hr = ID2D1Effect_GetValue(effect, D2D1_COLORMATRIX_PROP_COLOR_MATRIX,
++            D2D1_PROPERTY_TYPE_MATRIX_5X4, (BYTE *)&matrix, sizeof(matrix)))
++            || FAILED(hr = ID2D1Effect_GetValue(effect, D2D1_COLORMATRIX_PROP_ALPHA_MODE,
++            D2D1_PROPERTY_TYPE_ENUM, (BYTE *)&alpha_mode, sizeof(alpha_mode)))
++            || FAILED(hr = ID2D1Effect_GetValue(effect, D2D1_COLORMATRIX_PROP_CLAMP_OUTPUT,
++            D2D1_PROPERTY_TYPE_BOOL, (BYTE *)&clamp_output, sizeof(clamp_output))))
++    {
++        WARN("Failed to read ColorMatrix properties, hr %#lx.\n", hr);
++        return FALSE;
++    }
++
++    if (alpha_mode != D2D1_COLORMATRIX_ALPHA_MODE_PREMULTIPLIED)
++    {
++        FIXME("Unhandled ColorMatrix alpha mode %#x.\n", alpha_mode);
++        return FALSE;
++    }
++
++    ID2D1Effect_GetInput(effect, 0, &input);
++    if (!input)
++        return FALSE;
++    hr = ID2D1Image_QueryInterface(input, &IID_ID2D1Bitmap, (void **)&bitmap);
++    ID2D1Image_Release(input);
++    if (FAILED(hr))
++        return FALSE;
++
++    if (context->cs) EnterCriticalSection(context->cs);
++    previous_matrix = context->color_matrix;
++    previous_enabled = context->color_matrix_enabled;
++    previous_clamp = context->color_matrix_clamp;
++    context->color_matrix = matrix;
++    context->color_matrix_enabled = TRUE;
++    context->color_matrix_clamp = clamp_output;
++
++    d2d_device_context_draw_bitmap(context, bitmap, NULL, 1.0f,
++            interpolation_mode, image_rect, target_offset, NULL);
++
++    context->color_matrix = previous_matrix;
++    context->color_matrix_enabled = previous_enabled;
++    context->color_matrix_clamp = previous_clamp;
++    if (context->cs) LeaveCriticalSection(context->cs);
++    ID2D1Bitmap_Release(bitmap);
++    return TRUE;
++}
++
+ static void STDMETHODCALLTYPE d2d_device_context_DrawImage(ID2D1DeviceContext6 *iface, ID2D1Image *image,
+         const D2D1_POINT_2F *target_offset, const D2D1_RECT_F *image_rect, D2D1_INTERPOLATION_MODE interpolation_mode,
+         D2D1_COMPOSITE_MODE composite_mode)
+@@ -2665,6 +2734,13 @@ static void STDMETHODCALLTYPE d2d_device_context_DrawImage(ID2D1DeviceContext6 *
+             GUID clsid = {0};
+             UINT32 input_count = ID2D1Effect_GetInputCount(effect);
+ 
++            if (d2d_device_context_draw_color_matrix(context, effect,
++                    target_offset, image_rect, interpolation_mode))
++            {
++                IUnknown_Release(object);
++                return;
++            }
++
+             ID2D1Effect_GetValue(effect, D2D1_PROPERTY_CLSID, D2D1_PROPERTY_TYPE_CLSID,
+                     (BYTE *)&clsid, sizeof(clsid));
+             if (input_count)
+@@ -3941,6 +4017,8 @@ static const char shape_ps_code[] =
+     "    float opacity;\n"
+     "    float4 data[3];\n"
+     "} colour_brush, opacity_brush;\n"
++    "float4 color_matrix[5];\n"
++    "uint color_matrix_enabled, color_matrix_clamp, color_matrix_pad0, color_matrix_pad1;\n"
+     "\n"
+     "SamplerState s0, s1;\n"
+     "Texture2D t0, t1;\n"
+@@ -4127,6 +4205,15 @@ static const char shape_ps_code[] =
+     "        }\n"
+     "    }\n"
+     "\n"
++    "    if (color_matrix_enabled)\n"
++    "    {\n"
++    "        float4 straight = float4(colour.a > 0.0f ? colour.rgb / colour.a : 0.0f, colour.a);\n"
++    "        colour = straight.r * color_matrix[0] + straight.g * color_matrix[1]\n"
++    "                + straight.b * color_matrix[2] + straight.a * color_matrix[3] + color_matrix[4];\n"
++    "        if (color_matrix_clamp) colour = saturate(colour);\n"
++    "        colour.rgb *= colour.a;\n"
++    "    }\n"
++    "\n"
+     "    return colour;\n"
+     "}\n";
+ static const struct shape_info
+diff --git a/dlls/d2d1/tests/d2d1.c b/dlls/d2d1/tests/d2d1.c
+index 3207f77..189c99c 100644
+--- a/dlls/d2d1/tests/d2d1.c
++++ b/dlls/d2d1/tests/d2d1.c
+@@ -14001,10 +14001,17 @@ static void test_effect_color_matrix(BOOL d3d11)
+         { L"ClampOutput", D2D1_COLORMATRIX_PROP_CLAMP_OUTPUT, D2D1_PROPERTY_TYPE_BOOL },
+     };
+     D2D1_MATRIX_5X4_F m, identity;
++    D2D1_BITMAP_PROPERTIES1 bitmap_desc;
+     struct d2d1_test_context ctx;
++    struct resource_readback rb;
+     ID2D1DeviceContext *context;
++    ID2D1Bitmap1 *bitmap;
++    ID2D1Image *output;
++    D2D1_SIZE_U size;
++    D2D1_POINT_2F offset = {1.0f, 0.0f};
+     unsigned int count, i;
+     ID2D1Effect *effect;
++    DWORD pixel = 0xffff0000, colour;
+     WCHAR name[64];
+     HRESULT hr;
+     UINT32 v;
+@@ -14040,6 +14047,44 @@ static void test_effect_color_matrix(BOOL d3d11)
+     v = effect_get_bool_prop(effect, D2D1_COLORMATRIX_PROP_CLAMP_OUTPUT);
+     ok(!v, "Unexpected value %#x.\n", v);
+ 
++    set_size_u(&size, 1, 1);
++    bitmap_desc.pixelFormat.format = DXGI_FORMAT_B8G8R8A8_UNORM;
++    bitmap_desc.pixelFormat.alphaMode = D2D1_ALPHA_MODE_PREMULTIPLIED;
++    bitmap_desc.dpiX = bitmap_desc.dpiY = 96.0f;
++    bitmap_desc.bitmapOptions = D2D1_BITMAP_OPTIONS_NONE;
++    bitmap_desc.colorContext = NULL;
++    hr = ID2D1DeviceContext_CreateBitmap(context, size, &pixel, sizeof(pixel), &bitmap_desc, &bitmap);
++    ok(hr == S_OK, "Got unexpected hr %#lx.\n", hr);
++    if (SUCCEEDED(hr))
++    {
++        ID2D1Effect_SetInput(effect, 0, (ID2D1Image *)bitmap, FALSE);
++        memset(&m, 0, sizeof(m));
++        m._13 = m._22 = m._31 = m._44 = 1.0f;
++        hr = ID2D1Effect_SetValue(effect, D2D1_COLORMATRIX_PROP_COLOR_MATRIX,
++                D2D1_PROPERTY_TYPE_MATRIX_5X4, (const BYTE *)&m, sizeof(m));
++        ok(hr == S_OK, "Got unexpected hr %#lx.\n", hr);
++        ID2D1Effect_GetOutput(effect, &output);
++
++        ID2D1DeviceContext_BeginDraw(context);
++        ID2D1DeviceContext_Clear(context, NULL);
++        ID2D1DeviceContext_DrawImage(context, output, NULL, NULL,
++                D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_COMPOSITE_MODE_SOURCE_OVER);
++        ID2D1DeviceContext_DrawImage(context, (ID2D1Image *)bitmap, &offset, NULL,
++                D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_COMPOSITE_MODE_SOURCE_OVER);
++        hr = ID2D1DeviceContext_EndDraw(context, NULL, NULL);
++        ok(hr == S_OK, "Got unexpected hr %#lx.\n", hr);
++
++        get_surface_readback(&ctx, &rb);
++        colour = get_readback_colour(&rb, 0, 0);
++        ok(compare_colour(colour, 0xff0000ff, 1), "Got colour %#lx, expected blue.\n", colour);
++        colour = get_readback_colour(&rb, 1, 0);
++        ok(compare_colour(colour, 0xffff0000, 1), "Got colour %#lx, expected red.\n", colour);
++        release_resource_readback(&rb);
++
++        ID2D1Image_Release(output);
++        ID2D1Bitmap1_Release(bitmap);
++    }
++
+     ID2D1Effect_Release(effect);
+     release_test_context(&ctx);
+ }
+-- 
+2.55.0
+

@@ -26,9 +26,9 @@ source libraries; avoid patched app DLLs, private shims, and copied test modules
 - The user reports that Rig Manager's in-app updater completed installation
   and the updated app worked in the existing 192 DPI Proton prefix. This has
   not yet been verified on standalone Wine.
-- All 20 patches apply to upstream Wine 11.0 without conflicts. The patched
+- All 21 patches apply to upstream Wine 11.0 without conflicts. The patched
   Wine source completes a full x86_64/i386 GUI build and private install
-  inside the container; the current build reports `wine-11.0-20-g12d4b39`.
+  inside the container; the current build reports `wine-11.0-21-g1846379`.
   X11, Wayland, OpenGL, WineUSB, and 32-bit modules are present.
 - The container build bundles the Wine Mono 10.4.1 MSI with Wine's expected
   SHA-256 hash. A fresh container prefix installed Mono and then the original
@@ -92,29 +92,20 @@ source libraries; avoid patched app DLLs, private shims, and copied test modules
   query. The runner now restarts its dedicated Wine server before each app run
   so driver traces land in `launcher.log`; verify whether this also avoids
   future reconnects.
-- **Rendering:** At 192 DPI, the lower editor is slow, shows a flickering white
-  rectangle while turning knobs, and sometimes needs a second click after an
-  effect or preset switch. The app uses Wine's built-in Direct2D/D3D11 path;
-  WineD3D defaults to OpenGL. The verbose launcher log contained about 12,000
-  `+seh` trace lines. Quiet OpenGL and quiet WineD3D Vulkan runs both exited 0
-  and synced, but the user saw no rendering improvement. The current path uses
-  `winex11.drv`. A warning-only reproduction in
-  `rig-manager-logs/wine-20261011T232606Z-DXT5S25e/` exited 0 and synced. It
-  showed no DXGI/WineD3D errors or failed Present call, but Wine Direct2D
-  skipped 480 `PushLayer`/`PopLayer` pairs and 240 `DrawImage` calls for effect
-  images. It also logged 144 unimplemented `AddArc` calls, 85 empty geometry
-  warnings, and two skipped `FillOpacityMask` calls. Patch 0019 now converts
-  arcs to Bézier geometry; its Direct2D test passes in the container. On the
-  next host run, the user reported knob flicker gone but the lower editor
-  sometimes showed the previous state, and `white.png` showed a blank rectangle
-  over the rig list. That run logged 620 masked layer pairs and 257 skipped
-  effect-image draws (`rig-manager-logs/wine-20261018T155648Z-DvsT5TF5/`).
-  All layer calls had a geometric mask, full content bounds, and unit opacity;
-  all skipped image draws used one effect object. Patch 0020 now also logs mask
-  bounds, effect class and input type. The app's `rigeditor.dll` references
-  ColorMatrix and GammaTransfer, but the active effect needs a host trace to
-  identify it. Implement the active effect and masked layer behavior, then
-  test whether the white rectangle is related to the same drawing path.
+- **Rendering:** At 192 DPI, the lower editor is slow and sometimes shows the
+  previous state after an effect or preset switch. Patch 0019 implemented
+  Direct2D path arcs and removed the knob flicker in the host run. A later run
+  showed a blank rectangle over the rig list (`white.png`). Patch 0020 traced
+  the remaining skipped draws. The latest host log
+  (`rig-manager-logs/wine-20261018T161211Z-3DJqlBFM/`) identifies 12 skipped
+  `DrawImage` calls as the ColorMatrix effect with one bitmap input. Patch 0021
+  draws that effect and has a readback test for its color transform and render
+  state. The container lacks a graphics device, so this rendering test was
+  skipped there. The same run logged 30 skipped `PushLayer`/`PopLayer` pairs
+  with small geometric masks, plus 369 empty geometry warnings. The user
+  reports that the white area and delayed editor remain consistent with
+  rendering order.
+  Test patch 0021 on the host, then implement masked layers if the lag remains.
 - **Residual logs:** Missing view-preference tables were logged at launch in
   earlier runs that synced. The latest RunDLL screenshot points to prefix
   update instead. An old `Application.ExitInternal` exception has not recurred.
