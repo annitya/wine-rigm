@@ -68,16 +68,21 @@ source libraries; avoid patched app DLLs, private shims, and copied test modules
   GUIDs from Microsoft OS 2.0 or 1.0 USB descriptors; the Kemper vendor ID and
   GUID are no longer in Wine. The connected Profiler exposes an MS OS 2.0 BOS
   capability with vendor request code 2 and a 178-byte descriptor set. The
-  first host run with this patch saw the Profiler but found zero interface
-  GUIDs; Rig Manager started without connecting. The parser compared the
-  descriptor's zero-based configuration index with the USB configuration value.
-  That comparison is corrected locally and awaits a host retest. The next run
-  should log the BOS request, configuration subset, a positive GUID count for
-  interface 0, and successful sync. The existing prefix contains an old
-  registration, so sync alone would not prove discovery. The local
+  first host run found zero GUIDs because the parser used the USB configuration
+  value instead of the descriptor's zero-based configuration index. The next
+  run registered the firmware's interface-0 GUID, connected, and completed
+  sync (`rig-manager-logs/wine-20261018T151956Z-g0PQFzcH/`). The local
   SetupAPI `SetupGetThreadLogToken`/setter implementation and the
   `WM_PARENTNOTIFY` workaround for `KemperControlLibrary.dll` still need
   suitable upstream forms.
+- **Prefix update with native .NET:** Rebuilding Wine updates `wine.inf`, so
+  Wine refreshes the existing prefix through `rundll32.exe`. In an isolated
+  clone, that helper loaded native 32-bit `mscoree.dll` and entered the CLR
+  error-dialog path; this matches the separate RunDLL popup seen before Rig
+  Manager started. The runner now uses Wine's built-in `mscoree` only while
+  updating the prefix. The clone completed its update with built-in `mscoree`
+  in both helper architectures. A host run should confirm the popup is gone;
+  a generic Wine-side fix is still needed for out-of-box native .NET prefixes.
 - **USB reliability:** A standalone Wine run after the earlier partial start
   found the Profiler but did not advance sync: writes completed while ten reads
   stayed pending. On exit, Wine cancelled all ten reads and released the USB
@@ -102,11 +107,9 @@ source libraries; avoid patched app DLLs, private shims, and copied test modules
   rendering features; their individual contribution to the flicker and delayed
   redraw is not yet isolated. Next, implement and test generic Direct2D layer
   and effect-image support, starting with the layer parameters used by the app.
-- **Residual logs:** The latest run reports two missing view-preference tables
-  at launch, matching the count of user-reported error popups, but their exact
-  text has not been captured. Similar table errors occurred in earlier runs
-  that synced. No crash followed them. An old `Application.ExitInternal`
-  exception has not recurred.
+- **Residual logs:** Missing view-preference tables were logged at launch in
+  earlier runs that synced. The latest RunDLL screenshot points to prefix
+  update instead. An old `Application.ExitInternal` exception has not recurred.
 
 `test-fresh-rig-manager.sh` installs and launches the original MSI; its
 `--reuse` mode reruns an installed prefix. `test-direct-dotnet48-rig-manager.sh`

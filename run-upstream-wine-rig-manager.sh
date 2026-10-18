@@ -64,11 +64,23 @@ printf 'WINEDEBUG=%s\nWINE_D3D_CONFIG=%s\nDISPLAY=%s\nWAYLAND_DISPLAY=%s\n' \
     "$WINEDEBUG" "${WINE_D3D_CONFIG:-}" "${DISPLAY:-}" "${WAYLAND_DISPLAY:-}" \
     > "$run_dir/graphics-config.txt"
 "$wine" --version > "$run_dir/wine-version.txt"
-if [[ ! -f "$prefix/system.reg" ]]; then
-    "$wineboot" -u > "$run_dir/wineboot.log" 2>&1 ||
-        die "Wine prefix initialization failed; inspect $run_dir/wineboot.log"
+wine_inf="$wine_dir/share/wine/wine.inf"
+[[ -f "$wine_inf" ]] || die "Wine INF is missing: $wine_inf"
+wine_inf_stamp=$(stat -c %Y -- "$wine_inf")
+prefix_stamp=
+if [[ -f "$prefix/.update-timestamp" ]]; then
+    read -r prefix_stamp < "$prefix/.update-timestamp" || true
+fi
+if [[ ! -f "$prefix/system.reg" || ( "$prefix_stamp" != "$wine_inf_stamp" && "$prefix_stamp" != disable ) ]]; then
+    # wineboot runs rundll32 to install wine.inf. Native .NET's mscoree can show
+    # a CLR startup error in that helper, even though Rig Manager runs normally.
+    # Use Wine's mscoree for prefix setup; the override does not reach the app.
+    WINEDLLOVERRIDES='*mscoree=b' \
+        WINEDEBUG=-all,+wineboot,+rundll32,+loaddll,+mscoree \
+        "$wineboot" -u > "$run_dir/wineboot-update.log" 2>&1 ||
+        die "Wine prefix update failed; inspect $run_dir/wineboot-update.log"
     "$wineserver" -w > "$run_dir/wineboot-wait.log" 2>&1 ||
-        die "Wine prefix initialization did not finish; inspect $run_dir/wineboot-wait.log"
+        die "Wine prefix update did not finish; inspect $run_dir/wineboot-wait.log"
 fi
 
 # Native .NET's FontFamily("Arial") requires GDI+ to resolve the family.
