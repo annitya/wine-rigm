@@ -73,6 +73,7 @@ The patches are ordered:
 23. Extend `d2dpaint` tracing to DXGI surface DC access and large GDI bitmap
     copies, to identify how the editor's bitmap target reaches its window.
     This is diagnostic and should be removed after the redraw issue is found.
+24. Correct the diagnostic bitmap-copy trace format.
 
 Patch 17 names Rig Manager's window classes and still needs a generic design
 before upstream submission. Patch 3 now uses device-provided descriptors; it

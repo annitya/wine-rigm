@@ -1,0 +1,25 @@
+From b89f85ff525ef3e41550492c064551924abdf008 Mon Sep 17 00:00:00 2001
+From: Rig Manager Wine patches <rigm-patches@localhost>
+Date: Sun, 18 Oct 2026 16:43:26 +0000
+Subject: [PATCH] win32u: Correct bitmap trace format
+
+---
+ dlls/win32u/bitblt.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/dlls/win32u/bitblt.c b/dlls/win32u/bitblt.c
+index e2d1758..e80ea82 100644
+--- a/dlls/win32u/bitblt.c
++++ b/dlls/win32u/bitblt.c
+@@ -634,7 +634,7 @@ BOOL WINAPI NtGdiStretchBlt( HDC hdcDst, INT xDst, INT yDst, INT widthDst, INT h
+             ret = dst_dev->funcs->pStretchBlt( dst_dev, &dst, src_dev, &src, rop );
+         }
+         if (widthDst >= 100 && heightDst >= 50)
+-            TRACE_(d2dpaint)("blit src %p (%d,%d) %dx%d visible %s dst %p (%d,%d) %dx%d visible %s rop %#lx result %u.\n",
++            TRACE_(d2dpaint)("blit src %p (%d,%d) %dx%d visible %s dst %p (%d,%d) %dx%d visible %s rop %#x result %u.\n",
+                     hdcSrc, xSrc, ySrc, widthSrc, heightSrc, wine_dbgstr_rect(&src.visrect),
+                     hdcDst, xDst, yDst, widthDst, heightDst, wine_dbgstr_rect(&dst.visrect), rop, ret);
+         release_dc_ptr( dcSrc );
+-- 
+2.55.0
+
