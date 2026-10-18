@@ -1,0 +1,56 @@
+From 45116cbf086122ad2d5c1e38c140404b11172129 Mon Sep 17 00:00:00 2001
+From: annitya <annitya@users.noreply.github.com>
+Date: Sun, 18 Oct 2026 16:55:40 +0000
+Subject: [PATCH] win32u: Time large bitmap copies for diagnostics
+
+---
+ dlls/win32u/bitblt.c | 15 ++++++++++++---
+ 1 file changed, 12 insertions(+), 3 deletions(-)
+
+diff --git a/dlls/win32u/bitblt.c b/dlls/win32u/bitblt.c
+index e80ea82..7335231 100644
+--- a/dlls/win32u/bitblt.c
++++ b/dlls/win32u/bitblt.c
+@@ -590,9 +590,12 @@ BOOL WINAPI NtGdiStretchBlt( HDC hdcDst, INT xDst, INT yDst, INT widthDst, INT h
+                              DWORD rop, COLORREF bk_color )
+ {
+     BOOL ret = FALSE;
++    BOOL measure = TRACE_ON(d2dpaint) && widthDst >= 100 && heightDst >= 50;
++    LARGE_INTEGER start, prepared, end, freq;
+     DC *dcDst, *dcSrc;
+ 
+     if (!rop_uses_src( rop )) return NtGdiPatBlt( hdcDst, xDst, yDst, widthDst, heightDst, rop );
++    if (measure) NtQueryPerformanceCounter( &start, &freq );
+ 
+     if (!(dcDst = get_dc_ptr( hdcDst ))) return FALSE;
+ 
+@@ -620,6 +623,7 @@ BOOL WINAPI NtGdiStretchBlt( HDC hdcDst, INT xDst, INT yDst, INT widthDst, INT h
+             rop &= ~NOMIRRORBITMAP;
+         }
+         ret = !get_vis_rectangles( dcDst, &dst, dcSrc, &src );
++        if (measure) NtQueryPerformanceCounter( &prepared, NULL );
+ 
+         TRACE("src %p log=%d,%d %dx%d phys=%d,%d %dx%d vis=%s  dst %p log=%d,%d %dx%d phys=%d,%d %dx%d vis=%s  rop=%06x\n",
+               hdcSrc, src.log_x, src.log_y, src.log_width, src.log_height,
+@@ -633,10 +637,15 @@ BOOL WINAPI NtGdiStretchBlt( HDC hdcDst, INT xDst, INT yDst, INT widthDst, INT h
+             PHYSDEV dst_dev = GET_DC_PHYSDEV( dcDst, pStretchBlt );
+             ret = dst_dev->funcs->pStretchBlt( dst_dev, &dst, src_dev, &src, rop );
+         }
+-        if (widthDst >= 100 && heightDst >= 50)
+-            TRACE_(d2dpaint)("blit src %p (%d,%d) %dx%d visible %s dst %p (%d,%d) %dx%d visible %s rop %#x result %u.\n",
++        if (measure)
++        {
++            NtQueryPerformanceCounter( &end, NULL );
++            TRACE_(d2dpaint)("blit src %p (%d,%d) %dx%d visible %s dst %p (%d,%d) %dx%d visible %s rop %#x result %u prepare %lld us backend %lld us.\n",
+                     hdcSrc, xSrc, ySrc, widthSrc, heightSrc, wine_dbgstr_rect(&src.visrect),
+-                    hdcDst, xDst, yDst, widthDst, heightDst, wine_dbgstr_rect(&dst.visrect), rop, ret);
++                    hdcDst, xDst, yDst, widthDst, heightDst, wine_dbgstr_rect(&dst.visrect), rop, ret,
++                    (long long)((prepared.QuadPart - start.QuadPart) * 1000000 / freq.QuadPart),
++                    (long long)((end.QuadPart - prepared.QuadPart) * 1000000 / freq.QuadPart));
++        }
+         release_dc_ptr( dcSrc );
+     }
+     release_dc_ptr( dcDst );
+-- 
+2.55.0
+

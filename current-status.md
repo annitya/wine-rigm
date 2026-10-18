@@ -118,9 +118,16 @@ source libraries; avoid patched app DLLs, private shims, and copied test modules
   It made no DXGI `GetDC` calls; GDI copies after Direct2D paints succeeded
   within milliseconds. The icon strip received 8,518 invalidations using only
   160 distinct rectangles, and the lower editor received 2,614 using 148.
-  Patch 0025 times each invalidation so the next run can separate Wine's
-  redraw-request cost from application layout work. The `slow.png` screenshot
-  mentioned by the user was not present in the workspace at inspection time.
+  Patch 0025 measured the next reproduced run
+  (`rig-manager-logs/wine-20261018T165334Z-MPL1syn1/`): all 7,434 icon
+  invalidations spent about 20 ms in Wine's redraw call, and all 2,687 editor
+  invalidations spent about 8 ms. The repeated redraw requests themselves do
+  not account for the seconds of delay. During the slow interval, the app
+  repeatedly copied large 1920x424 logical bitmaps into 3840x848 physical
+  destinations about 35 times per second. Patch 0026 times bitmap preparation
+  and backend copies to determine whether those operations consume the gap.
+  The `slow.png` screenshot mentioned by the user was not present in the
+  workspace at inspection time.
 - **Residual logs:** Missing view-preference tables were logged at launch in
   earlier runs that synced. The latest RunDLL screenshot points to prefix
   update instead. An old `Application.ExitInternal` exception has not recurred.
