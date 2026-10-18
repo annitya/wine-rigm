@@ -124,8 +124,18 @@ source libraries; avoid patched app DLLs, private shims, and copied test modules
   DPI drawing also brought back white knob flicker, though right-click menus
   worked. The original launcher targets .NET 4.8, calls `EnableVisualStyles`,
   and its app config requests `DpiAwareness=system`; native .NET's installed
-  WinForms assembly recognizes that value. Trace whether this request succeeds
-  on Wine before changing the renderer. Keep the override off for normal use.
+  WinForms assembly recognizes that value. The normal X11 trace
+  (`rig-manager-logs/wine-20261018T181340Z-evBGSB6K/`) shows no DPI setting
+  from Rig Manager itself. A console probe in a separate prefix clone found
+  that native .NET rejects Wine Mono's retained `machine.config` before it can
+  read the app setting. The native .NET installer had left its own valid
+  `machine.config.default` beside that file. Replacing the retained Mono file
+  in a disposable clone makes `ConfigurationManager` read `system`; a headless
+  Rig Manager launch then sets system DPI awareness without an override.
+  A fresh repaired clone at `build/rigm-native-config-test-20261018` is ready
+  for a host GUI run to learn whether WinForms' own DPI setup fixes the upper
+  pane. The native .NET diagnostic installer now repairs this leftover.
+  Keep the override off for normal use until the GUI result is known.
 - **Exit crash:** The same `+win` run exited 5 after a page fault in Rig Manager
   during nested WinHTTP data-available/read-complete callbacks. Its
   `C:\backtrace.txt` is preserved in the run log, and the launcher trace was

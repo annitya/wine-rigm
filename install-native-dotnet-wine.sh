@@ -123,6 +123,22 @@ WINEDLLOVERRIDES=fusion=b WINEDEBUG=-all,+msi \
     die ".NET 4.8 installer exited with $installer_status; inspect $run_dir/dotnet48-install.log"
 "$wineserver" -w > "$run_dir/wineserver-wait.log" 2>&1 ||
     die "Wine did not finish the .NET installer"
+
+# Removing Wine Mono leaves its machine.config in place. The native installer
+# installs machine.config.default but preserves an existing machine.config;
+# native System.Configuration rejects Mono's configProtectedData declaration.
+# Restore the native installer copy only when the retained file is Mono's.
+for framework in Framework Framework64; do
+    config_dir="$clone_prefix/drive_c/windows/Microsoft.NET/$framework/v4.0.30319/Config"
+    if [[ -f "$config_dir/machine.config" ]] &&
+       grep -Fq '<section name="configProtectedData"' "$config_dir/machine.config"; then
+        [[ -f "$config_dir/machine.config.default" ]] ||
+            die "Native $framework machine.config.default is missing"
+        sha256sum -- "$config_dir/machine.config" >> "$run_dir/retained-mono-config-hashes.txt"
+        cp -a --remove-destination -- "$config_dir/machine.config.default" "$config_dir/machine.config"
+        printf 'Replaced retained Wine Mono %s machine.config with native .NET copy\n' "$framework"
+    fi
+done
 "$winetricks" -q win11 > "$run_dir/win11.log" 2>&1 ||
     die "Could not restore Windows 11 mode"
 
